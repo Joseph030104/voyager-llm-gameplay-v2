@@ -18,7 +18,10 @@ services:
         fabric-api
         carpet
       ONLINE_MODE: "FALSE"            # the bot joins as an offline-mode player named "bot"
-      OPS: bot                        # Voyager drives the world with /give, /tp, /gamerule ...
+      # Voyager drives the world with /give, /tp, /gamerule ... so "bot" must be an operator.
+      # In offline mode the server matches ops by the offline UUID, not the name; OPS=bot would
+      # look up the unrelated online account "bot". This is nameUUIDFromBytes("OfflinePlayer:bot").
+      OPS: "67128b5b-2e6b-3ad1-baa0-1b937b03e5c5"
       MODE: survival
       DIFFICULTY: peaceful            # Voyager switches to easy itself after 15 tasks
       SPAWN_PROTECTION: "0"
