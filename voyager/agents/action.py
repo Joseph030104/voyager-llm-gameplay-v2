@@ -8,6 +8,8 @@ from voyager.llm import ChatModel, SystemMessagePromptTemplate, AIMessage, Human
 from voyager.prompts import load_prompt
 from voyager.control_primitives_context import load_control_primitives_context
 
+BABEL_VERSION = "7.28.5"
+
 
 class ActionAgent:
     def __init__(
@@ -204,8 +206,11 @@ class ActionAgent:
         error = None
         while retry > 0:
             try:
-                babel = require("@babel/core")
-                babel_generator = require("@babel/generator").default
+                # Pinned: JSPyBridge installs the latest npm release on first use,
+                # and Babel 8 made parse() async-only, which made *every* action
+                # reply fail to parse on a fresh install.
+                babel = require("@babel/core", BABEL_VERSION)
+                babel_generator = require("@babel/generator", BABEL_VERSION).default
 
                 code_pattern = re.compile(r"```(?:javascript|js)(.*?)```", re.DOTALL)
                 code = "\n".join(code_pattern.findall(message.content))
