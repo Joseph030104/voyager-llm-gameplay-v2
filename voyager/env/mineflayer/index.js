@@ -27,7 +27,9 @@ app.post("/start", (req, res) => {
     bot = null;
     console.log(req.body);
     bot = mineflayer.createBot({
-        host: "localhost", // minecraft server ip
+        // Minecraft server host: request body > MC_HOST env > localhost.
+        // A dedicated server in another container is reached by its service name.
+        host: req.body.host || process.env.MC_HOST || "localhost",
         port: req.body.port, // minecraft server port
         username: "bot",
         disableChatSigning: true,
@@ -242,6 +244,11 @@ app.post("/step", async (req, res) => {
         bot.emit("error", handleError(r));
     }
     await returnItems();
+    // Replaces the client-side "Better Respawn" mod: respawn where the bot last
+    // finished a step instead of at world spawn, which can be far away.
+    if (process.env.VOYAGER_SET_SPAWNPOINT !== "0") {
+        bot.chat("/spawnpoint @s ~ ~ ~");
+    }
     // wait for last message
     await bot.waitForTicks(bot.waitTicks);
     if (!response_sent) {
@@ -410,7 +417,17 @@ app.post("/pause", (req, res) => {
         res.status(400).json({ error: "Bot not spawned" });
         return;
     }
-    bot.chat("/pause");
+    // Upstream used the "Multiplayer Server Pause" client mod's /pause.
+    // On a dedicated Fabric server we use Carpet's /tick freeze, which is also
+    // a toggle, so the Python side's pause()/unpause() bookkeeping is unchanged.
+    // Set VOYAGER_PAUSE_COMMAND="" to disable pausing entirely.
+    const pauseCommand =
+        process.env.VOYAGER_PAUSE_COMMAND !== undefined
+            ? process.env.VOYAGER_PAUSE_COMMAND
+            : "/tick freeze";
+    if (pauseCommand) {
+        bot.chat(pauseCommand);
+    }
     bot.waitForTicks(bot.waitTicks).then(() => {
         res.json({ message: "Success" });
     });

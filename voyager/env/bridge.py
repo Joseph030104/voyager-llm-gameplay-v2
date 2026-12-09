@@ -20,6 +20,7 @@ class VoyagerEnv(gym.Env):
         self,
         mc_port=None,
         azure_login=None,
+        mc_host=None,
         server_host="http://127.0.0.1",
         server_port=3000,
         request_timeout=600,
@@ -32,6 +33,7 @@ class VoyagerEnv(gym.Env):
                 "Both mc_port and mc_login are specified, mc_port will be ignored"
             )
         self.mc_port = mc_port
+        self.mc_host = mc_host or os.environ.get("MC_HOST")
         self.azure_login = azure_login
         self.server = f"{server_host}:{server_port}"
         self.server_port = server_port
@@ -141,6 +143,7 @@ class VoyagerEnv(gym.Env):
 
         self.reset_options = {
             "port": self.mc_port,
+            "host": self.mc_host,
             "reset": options.get("mode", "hard"),
             "inventory": options.get("inventory", {}),
             "equipment": options.get("equipment", []),
