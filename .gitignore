@@ -131,3 +131,4 @@ plot_iter.py
 .venv/
 ckpt/
 runs/
+data/
