@@ -1,164 +1,83 @@
-# Voyager: An Open-Ended Embodied Agent with Large Language Models
-<div align="center">
+# Voyager × Open-Source LLMs, rebuilt (2026)
 
-[[Website]](https://voyager.minedojo.org/)
-[[Arxiv]](https://arxiv.org/abs/2305.16291)
-[[PDF]](https://voyager.minedojo.org/assets/documents/voyager.pdf)
-[[Tweet]](https://twitter.com/DrJimFan/status/1662115266933972993?s=20)
+This repo rebuilds and improves my 2025 Tamkang University capstone,
+[The Application of LLM and Gameplay](https://github.com/Joseph030104/voyager-llm-gameplay):
+running the [Voyager](https://github.com/MineDojo/Voyager) Minecraft agent with
+locally hosted open-source models instead of GPT-4. The original code was lost.
+This version is a reproducible, one-command environment that the follow-up
+experiments run on.
 
-[![Python Version](https://img.shields.io/badge/Python-3.9-blue.svg)](https://github.com/MineDojo/Voyager)
-[![GitHub license](https://img.shields.io/github/license/MineDojo/Voyager)](https://github.com/MineDojo/Voyager/blob/main/LICENSE)
-______________________________________________________________________
+這個 repo 用 2026 年的工具重建並改進我在淡江大學的專題「The Application of LLM and Gameplay」：讓 Voyager 改用本地開源模型，取代 GPT-4，在 Minecraft 裡自主學習。
 
+> Upstream Voyager is MIT-licensed © MineDojo. The first commit in this repo is an
+> unmodified copy of upstream `55e45a8`, so every change below is visible as a diff.
 
-https://github.com/MineDojo/Voyager/assets/25460983/ce29f45b-43a5-4399-8fd8-5dd105fd64f2
+## What changed vs. upstream Voyager and the 2025 capstone
 
-![](images/pull.png)
+| Area | Upstream / 2025 capstone | This rebuild |
+|---|---|---|
+| LLM client | `langchain` 0.0.x `ChatOpenAI` (import paths no longer exist) | `voyager/llm.py`, built directly on the `openai` v1 SDK. It works with any OpenAI-compatible server (Ollama, vLLM, llama.cpp, LocalAI). |
+| Model server | LocalAI in Docker, CPU, 1200 s timeouts | Ollama on the GPU (RTX 5070, 12 GB), with an explicit 16k context window |
+| Vector store | langchain `Chroma` + OpenAI embeddings | `chromadb` 1.x + local embeddings (`nomic-embed-text`), normalised vectors |
+| Minecraft | Client + LAN world + 5 Fabric mods, 2 from CurseForge and 1 compiled by hand | Dedicated Fabric 1.19 server in Docker (`itzg/minecraft-server`) with only Fabric API + Carpet |
+| Server pause | *Multiplayer Server Pause* mod (`/pause`) | Carpet `/tick freeze` (also a toggle) |
+| Respawn | *Better Respawn* mod | `/spawnpoint` after every step |
+| Python / Node | 3.9.20 / 18.20.3 via `asdf` | 3.11 / 22 in a container; npm lockfiles committed |
+| `mineflayer-collectblock` TS errors | `@ts-ignore` | type-correct fix |
+| Run management | edited `max_iterations` in code, manual resume | `run_voyager.py`: CLI or env vars, auto-resume, per-call LLM log (`llm_calls.jsonl`), `result.json` |
 
+### Bugs found while rebuilding (both affect any fresh Voyager install)
 
-</div>
+1. **Babel 8 breaks every action reply.** Voyager loads `@babel/core` through
+   JSPyBridge, which installs the *latest* npm release on first use. Babel 8 made
+   `parse()` async-only, so every generated program fails with
+   "Error parsing action response". Pinned to Babel 7.
+2. **One unparseable reply on the first iteration aborts the task.** When the
+   action reply can't be parsed, `EventRecorder.record([])` indexed `events[0]`
+   before the start position was known, which raised `IndexError` and threw away
+   the task. Weak models hit this often. It may explain part of the "crashes"
+   we saw with Phi-3 in 2025.
 
-We introduce Voyager, the first LLM-powered embodied lifelong learning agent
-in Minecraft that continuously explores the world, acquires diverse skills, and
-makes novel discoveries without human intervention. Voyager consists of three
-key components: 1) an automatic curriculum that maximizes exploration, 2) an
-ever-growing skill library of executable code for storing and retrieving complex
-behaviors, and 3) a new iterative prompting mechanism that incorporates environment
-feedback, execution errors, and self-verification for program improvement.
-Voyager interacts with GPT-4 via blackbox queries, which bypasses the need for
-model parameter fine-tuning. The skills developed by Voyager are temporally
-extended, interpretable, and compositional, which compounds the agent’s abilities
-rapidly and alleviates catastrophic forgetting. Empirically, Voyager shows
-strong in-context lifelong learning capability and exhibits exceptional proficiency
-in playing Minecraft. It obtains 3.3× more unique items, travels 2.3× longer
-distances, and unlocks key tech tree milestones up to 15.3× faster than prior SOTA.
-Voyager is able to utilize the learned skill library in a new Minecraft world to
-solve novel tasks from scratch, while other techniques struggle to generalize.
+Also worth knowing: Ollama's default context window is shorter than Voyager's
+action prompt (about 6k tokens plus the skills), and the prompt is truncated
+without any warning. `docker-compose.yml` sets `OLLAMA_CONTEXT_LENGTH=16384`.
 
-In this repo, we provide Voyager code. This codebase is under [MIT License](LICENSE).
+## Quick start
 
-# Installation
-Voyager requires Python ≥ 3.9 and Node.js ≥ 16.13.0. We have tested on Ubuntu 20.04, Windows 11, and macOS. You need to follow the instructions below to install Voyager.
+Requirements: Docker with GPU support (on Windows: Docker Desktop + WSL2, see
+[docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md)).
 
-## Python Install
-```
-git clone https://github.com/MineDojo/Voyager
-cd Voyager
-pip install -e .
-```
-
-## Node.js Install
-In addition to the Python dependencies, you need to install the following Node.js packages:
-```
-cd voyager/env/mineflayer
-npm install -g npx
-npm install
-cd mineflayer-collectblock
-npx tsc
-cd ..
-npm install
+```bash
+cp .env.example .env                       # choose model, seed, run name
+docker compose up -d minecraft ollama      # first start downloads Minecraft + mods (~2 min)
+docker compose --profile tools run --rm pull      # download the models named in .env
+docker compose --profile tools run --rm voyager   # start learning
 ```
 
-## Minecraft Instance Install
+Results go to `runs/$RUN_NAME/`:
 
-Voyager depends on Minecraft game. You need to install Minecraft game and set up a Minecraft instance.
+- `ckpt/`: Voyager checkpoint (skills, curriculum, events). Re-running resumes from it.
+- `llm_calls.jsonl`: every prompt and response, with latency and token counts.
+- `run_meta.jsonl`, `result.json`: config, completed and failed tasks, `item_vs_iter`.
 
-Follow the instructions in [Minecraft Login Tutorial](installation/minecraft_instance_install.md) to set up your Minecraft Instance.
+To watch the bot, join `localhost:25565` from a Minecraft **1.19** client
+(offline-mode server).
 
-## Fabric Mods Install
+## Tests
 
-You need to install fabric mods to support all the features in Voyager. Remember to use the correct Fabric version of all the mods. 
-
-Follow the instructions in [Fabric Mods Install](installation/fabric_mods_install.md) to install the mods.
-
-# Getting Started
-Voyager uses OpenAI's GPT-4 as the language model. You need to have an OpenAI API key to use Voyager. You can get one from [here](https://platform.openai.com/account/api-keys).
-
-After the installation process, you can run Voyager by:
-```python
-from voyager import Voyager
-
-# You can also use mc_port instead of azure_login, but azure_login is highly recommended
-azure_login = {
-    "client_id": "YOUR_CLIENT_ID",
-    "redirect_url": "https://127.0.0.1/auth-response",
-    "secret_value": "[OPTIONAL] YOUR_SECRET_VALUE",
-    "version": "fabric-loader-0.14.18-1.19", # the version Voyager is tested on
-}
-openai_api_key = "YOUR_API_KEY"
-
-voyager = Voyager(
-    azure_login=azure_login,
-    openai_api_key=openai_api_key,
-)
-
-# start lifelong learning
-voyager.learn()
+```bash
+uv venv -p 3.11 .venv && uv pip install -p .venv -r requirements.txt -e .
+(cd voyager/env/mineflayer/mineflayer-collectblock && npm ci && npx tsc) && (cd voyager/env/mineflayer && npm ci)
+.venv/bin/python tests/smoke_test.py
 ```
 
-* If you are running with `Azure Login` for the first time, it will ask you to follow the command line instruction to generate a config file.
-* For `Azure Login`, you also need to select the world and open the world to LAN by yourself. After you run `voyager.learn()` the game will pop up soon, you need to:
-  1. Select `Singleplayer` and press `Create New World`.
-  2. Set Game Mode to `Creative` and Difficulty to `Peaceful`.
-  3. After the world is created, press `Esc` key and press `Open to LAN`.
-  4. Select `Allow cheats: ON` and press `Start LAN World`. You will see the bot join the world soon. 
+The smoke test runs the full learn loop (curriculum → QA → action → critic →
+skill library → resume) against a fake OpenAI-compatible server and a fake
+Minecraft environment. No GPU and no game are needed.
 
-# Resume from a checkpoint during learning
+## Roadmap
 
-If you stop the learning process and want to resume from a checkpoint later, you can instantiate Voyager by:
-```python
-from voyager import Voyager
-
-voyager = Voyager(
-    azure_login=azure_login,
-    openai_api_key=openai_api_key,
-    ckpt_dir="YOUR_CKPT_DIR",
-    resume=True,
-)
-```
-
-# Run Voyager for a specific task with a learned skill library
-
-If you want to run Voyager for a specific task with a learned skill library, you should first pass the skill library directory to Voyager:
-```python
-from voyager import Voyager
-
-# First instantiate Voyager with skill_library_dir.
-voyager = Voyager(
-    azure_login=azure_login,
-    openai_api_key=openai_api_key,
-    skill_library_dir="./skill_library/trial1", # Load a learned skill library.
-    ckpt_dir="YOUR_CKPT_DIR", # Feel free to use a new dir. Do not use the same dir as skill library because new events will still be recorded to ckpt_dir. 
-    resume=False, # Do not resume from a skill library because this is not learning.
-)
-```
-Then, you can run task decomposition. Notice: Occasionally, the task decomposition may not be logical. If you notice the printed sub-goals are flawed, you can rerun the decomposition.
-```python
-# Run task decomposition
-task = "YOUR TASK" # e.g. "Craft a diamond pickaxe"
-sub_goals = voyager.decompose_task(task=task)
-```
-Finally, you can run the sub-goals with the learned skill library:
-```python
-voyager.inference(sub_goals=sub_goals)
-```
-
-For all valid skill libraries, see [Learned Skill Libraries](skill_library/README.md).
-
-# FAQ
-If you have any questions, please check our [FAQ](FAQ.md) first before opening an issue.
-
-# Paper and Citation
-
-If you find our work useful, please consider citing us! 
-
-```bibtex
-@article{wang2023voyager,
-  title   = {Voyager: An Open-Ended Embodied Agent with Large Language Models},
-  author  = {Guanzhi Wang and Yuqi Xie and Yunfan Jiang and Ajay Mandlekar and Chaowei Xiao and Yuke Zhu and Linxi Fan and Anima Anandkumar},
-  year    = {2023},
-  journal = {arXiv preprint arXiv: Arxiv-2305.16291}
-}
-```
-
-Disclaimer: This project is strictly for research purposes, and not an official product from NVIDIA.
+1. ✅ Reproducible environment (this commit set)
+2. Structured output + 2026 open models (8B Q8 and 14B Q4 tiers), with Llama-3.1-8B as the control
+3. Multi-seed benchmark on the tech-tree milestones (wood → stone → iron → diamond) and iterations-to-milestone
+4. Updated bilingual report comparing 2025 and 2026 results

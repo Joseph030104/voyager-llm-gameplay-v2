@@ -1,0 +1,95 @@
+# One-command environment: Minecraft 1.19 Fabric server + Ollama (GPU) + Voyager.
+#
+#   cp .env.example .env          # pick a model, seed, run name
+#   docker compose up -d minecraft ollama
+#   docker compose run --rm pull  # download the models in .env
+#   docker compose run --rm voyager
+#
+# See docs/SETUP_WINDOWS.md for Windows 11 + WSL2 + RTX 50-series notes.
+
+services:
+  minecraft:
+    image: itzg/minecraft-server:java17
+    environment:
+      EULA: "TRUE"
+      TYPE: FABRIC
+      VERSION: "1.19"                 # the version Voyager and its prompts were built for
+      MODRINTH_PROJECTS: |
+        fabric-api
+        carpet
+      ONLINE_MODE: "FALSE"            # the bot joins as an offline-mode player named "bot"
+      OPS: bot                        # Voyager drives the world with /give, /tp, /gamerule ...
+      MODE: survival
+      DIFFICULTY: peaceful            # Voyager switches to easy itself after 15 tasks
+      SPAWN_PROTECTION: "0"
+      LEVEL: ${MC_LEVEL:-world}       # change per run to get a fresh world
+      SEED: ${MC_SEED:-}
+      VIEW_DISTANCE: "8"
+      MEMORY: ${MC_MEMORY:-4G}
+    ports:
+      - "25565:25565"                 # lets you join from your own client to watch
+    volumes:
+      - ./data/minecraft:/data
+    healthcheck:
+      test: ["CMD", "mc-health"]
+      interval: 10s
+      retries: 30
+      start_period: 120s
+
+  ollama:
+    image: ollama/ollama:${OLLAMA_TAG:-latest}
+    environment:
+      # Voyager's action prompt alone is ~6k tokens; Ollama's default window
+      # silently truncates it. Too-small context windows are a likely hidden
+      # cause of some "malformed output" failures in the 2025 runs.
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-16384}
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_NUM_PARALLEL: "1"
+    ports:
+      - "11434:11434"
+    volumes:
+      - ./data/ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # One-shot: pull the chat + embedding models named in .env
+  pull:
+    image: ollama/ollama:${OLLAMA_TAG:-latest}
+    profiles: ["tools"]
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for m in ${VOYAGER_MODEL} ${VOYAGER_EMBED_MODEL:-nomic-embed-text}; do
+          echo "pulling $$m"; ollama pull "$$m"
+        done
+
+  voyager:
+    build:
+      context: .
+      dockerfile: docker/voyager.Dockerfile
+    profiles: ["tools"]
+    depends_on:
+      minecraft:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    environment:
+      MC_HOST: minecraft
+      MC_PORT: "25565"
+      VOYAGER_LLM_BASE_URL: http://ollama:11434/v1
+      VOYAGER_MODEL: ${VOYAGER_MODEL}
+      VOYAGER_EMBED_MODEL: ${VOYAGER_EMBED_MODEL:-nomic-embed-text}
+      VOYAGER_MAX_ITERATIONS: ${VOYAGER_MAX_ITERATIONS:-160}
+      VOYAGER_RUN_DIR: /app/runs/${RUN_NAME:-default}
+      VOYAGER_LLM_TIMEOUT: ${VOYAGER_LLM_TIMEOUT:-1200}
+    volumes:
+      - ./runs:/app/runs

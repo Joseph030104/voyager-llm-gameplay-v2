@@ -1,0 +1,8 @@
+.git
+.venv
+**/node_modules
+voyager/env/mineflayer/mineflayer-collectblock/lib
+runs
+ckpt
+logs
+data
