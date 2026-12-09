@@ -1,10 +1,7 @@
 import os
 
 import voyager.utils as U
-from langchain.chat_models import ChatOpenAI
-from langchain.embeddings.openai import OpenAIEmbeddings
-from langchain.schema import HumanMessage, SystemMessage
-from langchain.vectorstores import Chroma
+from voyager.llm import ChatModel, VectorStore, HumanMessage, SystemMessage
 
 from voyager.prompts import load_prompt
 from voyager.control_primitives import load_control_primitives
@@ -20,7 +17,8 @@ class SkillManager:
         ckpt_dir="ckpt",
         resume=False,
     ):
-        self.llm = ChatOpenAI(
+        self.llm = ChatModel(
+            agent="skill",
             model_name=model_name,
             temperature=temperature,
             request_timeout=request_timout,
@@ -37,9 +35,8 @@ class SkillManager:
             self.skills = {}
         self.retrieval_top_k = retrieval_top_k
         self.ckpt_dir = ckpt_dir
-        self.vectordb = Chroma(
+        self.vectordb = VectorStore(
             collection_name="skill_vectordb",
-            embedding_function=OpenAIEmbeddings(),
             persist_directory=f"{ckpt_dir}/skill/vectordb",
         )
         assert self.vectordb._collection.count() == len(self.skills), (

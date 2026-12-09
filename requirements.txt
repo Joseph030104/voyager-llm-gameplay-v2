@@ -1,14 +1,10 @@
-tqdm
-langchain
-javascript
-setuptools
-openai
-chardet
-cchardet
-chromadb==0.3.29
-tiktoken
-requests
-setuptools
-gymnasium
-psutil
-minecraft_launcher_lib
+# Runtime dependencies for the 2026 rebuild (Python 3.11).
+# langchain was removed: voyager/llm.py talks to any OpenAI-compatible server directly.
+openai>=1.50,<3
+chromadb>=1.0,<2
+javascript>=1!1.2   # JSPyBridge, used by the action agent to parse generated JS
+gymnasium>=1.0,<2
+psutil>=5.9
+requests>=2.31
+tqdm>=4.66
+minecraft_launcher_lib>=6.0   # only needed for the optional azure_login client launcher
