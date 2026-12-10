@@ -13,6 +13,7 @@ from .agents import CriticAgent
 from .agents import CurriculumAgent
 from .agents import SkillManager
 from .agents import LessonMemory
+from .agents.task_check import TaskCheck
 
 
 # TODO: remove event memory
@@ -58,6 +59,11 @@ class Voyager:
         goal_skip_iters: int = 0,
         mc_world_dir: str = None,
         critic_delta: bool = False,
+        critic_check: bool = False,
+        task_delta_rule: bool = False,
+        qa_goal: bool = False,
+        qa_no_think: bool = False,
+        failed_retry: bool = False,
     ):
         """
         The main class for Voyager.
@@ -122,6 +128,13 @@ class Voyager:
         needed for goal mode and for the final advancement score
         :param critic_delta: also show the critic what changed since the task started (height and
         item counts, see CriticAgent.render_changes); off by default
+        :param critic_check: overrule the critic's success when the game shows the task added
+        nothing (see voyager/agents/task_check.py); off by default
+        :param task_delta_rule: tell the action agent that only what the task adds counts; off by default
+        :param qa_goal: goal mode only: show the goal to the curriculum step that asks questions
+        :param qa_no_think: ask the server not to think for the curriculum questions and answers
+        :param failed_retry: goal mode only: failed tasks are shown as "try another way",
+        not as "too hard"
         """
         if goal_mode and not mc_world_dir:
             raise ValueError("goal_mode needs mc_world_dir to read the bot's advancements")
@@ -129,8 +142,15 @@ class Voyager:
             raise ValueError("goal_skip_iters only applies in goal mode")
         if goal_skip_iters < 0:
             raise ValueError("goal_skip_iters must be 0 (off) or positive")
+        if (qa_goal or failed_retry) and not goal_mode:
+            raise ValueError("qa_goal and failed_retry only apply in goal mode")
         self.critic_delta = critic_delta
+        self.task_check = TaskCheck() if critic_check else None
+        if self.task_check is not None and not self.task_check.ready:
+            print(f"\033[31mTask check disabled: minecraft-data not found {self.task_check.checker.missing}\033[0m")
         self.task_baseline = None
+        self.task_start = None
+        self.attempt_start = None
         self.mc_world_dir = mc_world_dir
         self.ckpt_dir = ckpt_dir
         # init env
@@ -159,6 +179,7 @@ class Voyager:
             resume=resume,
             chat_log=action_agent_show_chat_log,
             execution_error=action_agent_show_execution_error,
+            task_delta_rule=task_delta_rule,
         )
         self.action_agent_task_max_retries = action_agent_task_max_retries
         self.curriculum_agent = CurriculumAgent(
@@ -173,6 +194,9 @@ class Voyager:
             warm_up=curriculum_agent_warm_up,
             core_inventory_items=curriculum_agent_core_inventory_items,
             goal_mode=goal_mode,
+            qa_goal=qa_goal,
+            qa_no_think=qa_no_think,
+            failed_retry=failed_retry,
         )
         # advancement id -> iteration when it was first seen (goal mode reads it before each task)
         self.advancement_iters_path = f"{ckpt_dir}/goal/advancement_iterations.json"
@@ -261,15 +285,15 @@ class Voyager:
             "bot.chat(`/time set ${getNextTime()}`);\n"
             + f"bot.chat('/difficulty {difficulty}');"
         )
-        # the state the critic compares against (only shown to it with critic_delta)
-        self.task_baseline = (
-            {
-                "position": dict(events[-1][1]["status"]["position"]),
-                "inventory": dict(events[-1][1]["inventory"] or {}),
-            }
-            if self.critic_delta
-            else None
-        )
+        # the state at the start of the task: shown to the critic with critic_delta,
+        # compared by the task check with critic_check
+        start = {
+            "position": dict(events[-1][1]["status"]["position"]),
+            "inventory": dict(events[-1][1]["inventory"] or {}),
+        }
+        self.task_baseline = start if self.critic_delta else None
+        self.task_start = start if self.task_check is not None else None
+        self.attempt_start = None  # the state after the previous attempt of this task
         skills =self.skill_manager.retrieve_skills(query=self.context)
         print(
             f"\033[33mRender Action Agent system message with {len(skills)} skills\033[0m"
@@ -329,6 +353,23 @@ class Voyager:
                 max_retries=5,
                 baseline=self.task_baseline,
             )
+            if self.task_check is not None:
+                now = {
+                    "position": dict(events[-1][1]["status"]["position"]),
+                    "inventory": dict(events[-1][1]["inventory"] or {}),
+                }
+                if success:
+                    overruled = self.task_check.check(
+                        self.task,
+                        self.task_start,
+                        now["position"],
+                        now["inventory"],
+                        attempt_start=self.attempt_start,
+                    )
+                    if overruled:
+                        print(f"\033[31mTask check overrules the critic: {overruled}\033[0m")
+                        success, critique = False, overruled
+                self.attempt_start = now
 
             if self.reset_placed_if_failed and not success:
                 # revert all the placing event in the last step

@@ -16,6 +16,11 @@ so a run can turn on exactly one thing and be compared with a run that did not.
 | `VOYAGER_LESSONS` | 0 / 1 | lesson memory (`voyager/agents/lessons.py`) |
 | `VOYAGER_CRITIC_DELTA` | 0 / 1 | critic also sees height and item changes since the task started |
 | `VOYAGER_GOAL_SKIP_ITERS` | 0 / N | set a goal aside after N iterations without unlocking it (goal mode) |
+| `VOYAGER_CRITIC_CHECK` | 0 / 1 | a game-measured check overrules the critic's success when the task added nothing (`voyager/agents/task_check.py`) |
+| `VOYAGER_TASK_DELTA_RULE` | 0 / 1 | action agent rule: items already in the inventory do not count, do not end early |
+| `VOYAGER_QA_GOAL` | 0 / 1 | the curriculum's question step also sees the goal (goal mode) |
+| `VOYAGER_QA_NO_THINK` | 0 / 1 | `reasoning_effort=none` for the curriculum questions and answers (time only) |
+| `VOYAGER_FAILED_RETRY` | 0 / 1 | failed tasks shown as "try another way" instead of "too hard" (goal mode) |
 
 **Controlled (the same in every run unless the comparison is about it):**
 
@@ -54,7 +59,23 @@ Every run writes all of the above to `runs/<name>/run_meta.jsonl`.
   chat, tasks it cannot judge) differ between models. Advancement scoring is
   independent of it; `VOYAGER_CRITIC_DELTA` reduces those mistakes.
 - The model sees text only (nearby blocks within 8 blocks horizontally and
-  2 vertically, inventory, position), not the screen.
+  2 vertically, inventory, position), not the screen. That list includes
+  blocks behind walls, and `bot.findBlock` searches loaded chunks: abilities a
+  real player does not have, the same in every condition.
+- `VOYAGER_CRITIC_CHECK` compares inventory counts, so a task that gathered an
+  item and used up as many of it in the same attempt (placing cobblestone while
+  mining stone) looks like no gain and is failed. It only judges tasks it can
+  read; everything else stays with the critic.
+- The upstream action prompt forbids `bot.dig`, and no primitive digs down, so
+  "dig down" tasks need the model to combine pathfinding and mining itself.
+
+The goal-run fixes (the five switches after `GOAL_SKIP_ITERS`) came from
+watching the qwen3.5 runs: the curriculum's question step asked open-ended
+questions unrelated to the goal and spent minutes thinking about each answer;
+failed tasks were listed as "too hard", so the curriculum stopped proposing the
+dig-down the diamond goal needs; the critic passed "Mine 10 cobblestone" on 90
+cobblestone already held; and the action code often checked the inventory and
+returned without acting.
 
 ## Runs
 

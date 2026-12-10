@@ -110,7 +110,10 @@ class ChatModel:
         max_tokens: Optional[int] = None,
         extra_body: Optional[Dict[str, Any]] = None,
         agent: str = "",
+        extra_overrides: Optional[Dict[str, Any]] = None,
     ):
+        """``extra_overrides`` is merged on top of the extra body (from the argument or the
+        environment), e.g. ``{"reasoning_effort": "none"}`` to turn thinking off for one agent."""
         self.model_name = model_name
         self.temperature = temperature
         self.request_timeout = request_timeout
@@ -120,6 +123,8 @@ class ChatModel:
             extra_body = json.loads(env_extra)
             if not isinstance(extra_body, dict):
                 raise ValueError("VOYAGER_LLM_EXTRA_BODY must be a JSON object")
+        if extra_overrides:
+            extra_body = {**(extra_body or {}), **extra_overrides}
         self.extra_body = extra_body
         self.agent = agent
         self._client = _client(timeout=request_timeout)

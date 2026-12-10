@@ -28,6 +28,7 @@ from voyager import goals  # noqa: E402
 
 CURRICULUM_MESSAGES: list[tuple[str, str]] = []
 CRITIC_MESSAGES: list[str] = []
+ACTION_SYSTEMS: list[str] = []
 _orig_chat_reply = S.chat_reply
 
 
@@ -36,6 +37,8 @@ def chat_reply(messages):
         CURRICULUM_MESSAGES.append((messages[0]["content"], messages[1]["content"]))
     if "assesses my progress" in messages[0]["content"]:
         CRITIC_MESSAGES.append(messages[1]["content"])
+    if "writes Mineflayer javascript code" in messages[0]["content"]:
+        ACTION_SYSTEMS.append(messages[0]["content"])
     return _orig_chat_reply(messages)
 
 
@@ -149,7 +152,8 @@ def main() -> int:
     os.environ.update({"VOYAGER_LLM_BASE_URL": f"http://127.0.0.1:{server.server_address[1]}/v1",
                        "VOYAGER_EMBED_MODEL": "fake-embed"})
     for k in ("VOYAGER_GOAL", "VOYAGER_MC_WORLD_DIR", "VOYAGER_LESSONS", "VOYAGER_GOAL_SKIP_ITERS",
-              "VOYAGER_CRITIC_DELTA"):
+              "VOYAGER_CRITIC_DELTA", "VOYAGER_CRITIC_CHECK", "VOYAGER_TASK_DELTA_RULE", "VOYAGER_QA_GOAL",
+              "VOYAGER_QA_NO_THINK", "VOYAGER_FAILED_RETRY"):
         os.environ.pop(k, None)
     work = Path(tempfile.mkdtemp(prefix="voyager-goal-"))
     try:
@@ -204,6 +208,30 @@ def main() -> int:
             raise AssertionError("goal skipping without goal mode should be refused")
         except ValueError:
             pass
+
+        # Every fix flag on: the run still completes, the flags are recorded, the action agent
+        # gets the delta rule, and the task check agrees with the fake critic (a log was gained).
+        assert all("12) The task is judged" not in s for s in ACTION_SYSTEMS)
+        shutil.rmtree(WORLD / "advancements", ignore_errors=True)
+        CURRICULUM_MESSAGES.clear(); SAVES.clear(); CRITIC_MESSAGES.clear(); ACTION_SYSTEMS.clear()
+        fixes = run(work, "fixes", ["--goal", "--mc-world-dir", str(WORLD), "--critic-delta",
+                                    "--critic-check", "--task-delta-rule", "--qa-goal", "--qa-no-think",
+                                    "--failed-retry"])
+        meta = json.loads((fixes / "run_meta.jsonl").read_text().splitlines()[0])
+        for k in ("critic_check", "task_delta_rule", "qa_goal", "qa_no_think", "failed_retry"):
+            assert meta[k] is True, (k, meta)
+        assert ACTION_SYSTEMS and all("12) The task is judged" in s for s in ACTION_SYSTEMS)
+        assert CURRICULUM_MESSAGES and all("Failed tasks that are too hard" not in s + h
+                                           for s, h in CURRICULUM_MESSAGES)
+        assert all("instead of avoiding it)" in h for _, h in CURRICULUM_MESSAGES)
+        res = json.loads((fixes / "result.json").read_text())
+        assert list(res["advancements"]) == ["minecraft:story/root"], res
+        for flag in ("--qa-goal", "--failed-retry"):
+            try:
+                run(work, "bad2", [flag])
+                raise AssertionError(f"{flag} without goal mode should be refused")
+            except ValueError:
+                pass
         print(f"GOAL TEST PASSED: {len(SAVES)} saves, unlocked at iteration {iters['minecraft:story/root']}")
         return 0
     finally:

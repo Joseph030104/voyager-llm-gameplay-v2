@@ -21,7 +21,11 @@ class ActionAgent:
         resume=False,
         chat_log=True,
         execution_error=True,
+        task_delta_rule=False,
     ):
+        # task_delta_rule: one more code rule saying that only what the task itself adds counts,
+        # for runs whose critic judges the changes since the task started (off by default)
+        self.task_delta_rule = task_delta_rule
         self.ckpt_dir = ckpt_dir
         self.chat_log = chat_log
         self.execution_error = execution_error
@@ -73,8 +77,22 @@ class ActionAgent:
         else:
             return f"Chests: None\n\n"
 
+    _LAST_RULE = "    11) Name your function in a meaningful way (can infer the task from the name).\n"
+    _DELTA_RULE = (
+        "    12) The task is judged by what changes while it runs: items that were already in the "
+        "inventory before the task do not count. Never end the function just because the inventory "
+        "already has enough; mine, craft, smelt or move as the task says. For example, "
+        "\"Mine 5 stone\" needs 5 more stone or cobblestone than before, and \"Dig down to y=20\" "
+        "needs the bot to actually be at y=20.\n"
+    )
+
     def render_system_message(self, skills=[]):
         system_template = load_prompt("action_template")
+        if self.task_delta_rule:
+            assert self._LAST_RULE in system_template
+            system_template = system_template.replace(
+                self._LAST_RULE, self._LAST_RULE + self._DELTA_RULE
+            )
         # FIXME: Hardcoded control_primitives
         base_skills = [
             "exploreUntil",

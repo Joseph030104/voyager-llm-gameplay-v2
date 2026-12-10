@@ -23,22 +23,32 @@ class CurriculumAgent:
         warm_up=None,
         core_inventory_items: str | None = None,
         goal_mode: bool = False,
+        qa_goal: bool = False,
+        qa_no_think: bool = False,
+        failed_retry: bool = False,
     ):
         # Goal mode (voyager/goals.py): a different system prompt, plus goal_text,
         # which Voyager.learn refreshes from the game's advancement record before each task.
+        # In goal mode, qa_goal also shows the goal to the step that writes the questions,
+        # and failed_retry stops calling failed tasks "too hard" (both off by default).
         self.goal_mode = goal_mode
         self.goal_text = ""
+        self.qa_goal = qa_goal and goal_mode
+        self.failed_retry = failed_retry and goal_mode
         self.llm = ChatModel(
             agent="curriculum",
             model_name=model_name,
             temperature=temperature,
             request_timeout=request_timout,
         )
+        # qa_no_think: the questions and answers are simple look-ups; with a thinking model
+        # an answer could think for 8000 tokens (minutes) per question
         self.qa_llm = ChatModel(
             agent="curriculum_qa",
             model_name=qa_model_name,
             temperature=qa_temperature,
             request_timeout=request_timout,
+            extra_overrides={"reasoning_effort": "none"} if qa_no_think else None,
         )
         assert mode in [
             "auto",
@@ -134,10 +144,26 @@ class CurriculumAgent:
     def progress(self):
         return len(self.completed_tasks)
 
+    _FAILED_TOO_HARD = "Failed tasks that are too hard: "
+    _FAILED_RETRY = (
+        "Failed tasks (they failed before; if the Goal still needs one, propose a different "
+        "way to do it or a smaller step toward it instead of avoiding it): "
+    )
+    _QA_OPEN_GOAL = (
+        "My ultimate goal is to discover as many things as possible, accomplish as many tasks "
+        "as possible and become the best Minecraft player in the world."
+    )
+    _QA_GOAL = (
+        "My ultimate goal is to unlock Minecraft advancements one after another. The goal I am "
+        "working on now is given at the end, and your questions should help me reach it."
+    )
+
     def render_system_message(self):
-        system_message = SystemMessage(
-            content=load_prompt("curriculum_goal" if self.goal_mode else "curriculum")
-        )
+        content = load_prompt("curriculum_goal" if self.goal_mode else "curriculum")
+        if self.failed_retry:
+            assert self._FAILED_TOO_HARD in content
+            content = content.replace(self._FAILED_TOO_HARD, self._FAILED_RETRY)
+        system_message = SystemMessage(content=content)
         assert isinstance(system_message, SystemMessage)
         return system_message
 
@@ -207,7 +233,8 @@ class CurriculumAgent:
             "inventory": f"Inventory ({inventory_used}/36): {inventory if inventory else 'Empty'}\n\n",
             "chests": chest_observation,
             "completed_tasks": f"Completed tasks so far: {completed_tasks}\n\n",
-            "failed_tasks": f"Failed tasks that are too hard: {failed_tasks}\n\n",
+            "failed_tasks": (self._FAILED_RETRY if self.failed_retry else self._FAILED_TOO_HARD)
+            + f"{failed_tasks}\n\n",
         }
         return observation
 
@@ -442,7 +469,11 @@ class CurriculumAgent:
         return context
 
     def render_system_message_qa_step1_ask_questions(self):
-        return SystemMessage(content=load_prompt("curriculum_qa_step1_ask_questions"))
+        content = load_prompt("curriculum_qa_step1_ask_questions")
+        if self.qa_goal:
+            assert self._QA_OPEN_GOAL in content
+            content = content.replace(self._QA_OPEN_GOAL, self._QA_GOAL)
+        return SystemMessage(content=content)
 
     def render_human_message_qa_step1_ask_questions(self, *, events, chest_observation):
         observation = self.render_observation(
@@ -451,6 +482,8 @@ class CurriculumAgent:
         content = ""
         for key in self.curriculum_observations:
             content += observation[key]
+        if self.qa_goal:
+            content += self.goal_text
         return HumanMessage(content=content)
 
     def run_qa_step1_ask_questions(self, *, events, chest_observation):
