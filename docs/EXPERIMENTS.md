@@ -23,7 +23,7 @@ so a run can turn on exactly one thing and be compared with a run that did not.
 |---|---|---|
 | World seed | `MC_SEED=-2171441100564293352` | `.env`, recorded as `mc_seed` |
 | Fresh world | a new `MC_LEVEL` per run | `.env`; `tools/start_run.sh` refuses an existing one |
-| Iterations | 160 | `VOYAGER_MAX_ITERATIONS` |
+| Iterations | 160 for full runs; 80 for the condition series below | `VOYAGER_MAX_ITERATIONS` |
 | Retries per task | 4 | Voyager default |
 | Minecraft | 1.19 Fabric, peaceful, then easy after 15 tasks (Voyager) | `docker-compose.yml` |
 | Context | 16384 tokens | `OLLAMA_CONTEXT_LENGTH` |
@@ -68,6 +68,13 @@ every trial, so "seed" counts repeats.
 | `goal-lessons` | 1 | 1 | 0 | 0 |
 | `goal-rules` | 1 | 0 | 1 | 30 |
 | `goal-all` | 1 | 1 | 1 | 30 |
+
+The first condition series (qwen3.5, `-i80` in the run name) uses 80
+iterations and `GOAL_SKIP_ITERS=20` to fit a day. The 160-iteration `goal`
+run is its baseline, read at iteration 80 from its `advancement_iterations`
+(advancements are only ever added, so the score at any iteration is known).
+Caveat: 20 is below the 23 iterations qwen3.5 needed for diamonds, so skipping
+can set aside a goal it would have reached.
 
 Comparisons: `goal` vs `open` (fixed goal), `goal-lessons` vs `goal` (memory),
 `goal-rules` vs `goal` (rules), `goal-all` vs the rest (together), and the same
