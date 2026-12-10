@@ -48,6 +48,10 @@ def parse_args(argv=None):
     p.add_argument("--lessons", action="store_true", default=env("VOYAGER_LESSONS", "0") == "1",
                    help="[VOYAGER_LESSONS=1] lesson memory: learn lessons from errors across tasks (off by default)")
     p.add_argument("--lesson-model", default=env("VOYAGER_LESSON_MODEL"), help="model that writes lessons")
+    p.add_argument("--goal", action="store_true", default=env("VOYAGER_GOAL", "0") == "1",
+                   help="[VOYAGER_GOAL=1] goal mode: the curriculum works through the advancements in voyager/goals.py")
+    p.add_argument("--mc-world-dir", default=env("VOYAGER_MC_WORLD_DIR"),
+                   help="[VOYAGER_MC_WORLD_DIR] server world directory, read only; enables advancement scoring")
     p.add_argument("--fresh", action="store_true", help="ignore an existing checkpoint in --run-dir")
     args = p.parse_args(argv)
     if not args.model:
@@ -79,8 +83,11 @@ def main(argv=None):
         "embed_model": env("VOYAGER_EMBED_MODEL", "nomic-embed-text"),
         "llm_base_url": env("VOYAGER_LLM_BASE_URL", "http://localhost:11434/v1"),
         "temperature": args.temperature,
+        "llm_extra_body": json.loads(env("VOYAGER_LLM_EXTRA_BODY", "null")),
         "max_iterations": args.max_iterations,
         "lessons": args.lessons,
+        "goal": args.goal,
+        "mc_world_dir": args.mc_world_dir,
         "mc": f"{args.mc_host}:{args.mc_port}",
         "python": sys.version.split()[0],
         "platform": platform.platform(),
@@ -113,9 +120,14 @@ def main(argv=None):
         resume=resume,
         lesson_memory=args.lessons,
         lesson_model_name=models.get("lesson"),
+        goal_mode=args.goal,
+        mc_world_dir=args.mc_world_dir,
     )
     try:
         result = voyager.learn()
+        from voyager.goals import TECH_TREE
+
+        advancements = voyager.read_advancements(save=True)  # the game's own record
         with open(run_dir / "result.json", "w", encoding="utf-8") as f:
             json.dump(
                 {
@@ -124,6 +136,9 @@ def main(argv=None):
                     "skills": sorted(result["skills"].keys()),
                     "item_vs_iter": voyager.recorder.item_vs_iter,
                     "iterations": voyager.recorder.iteration,
+                    "advancements": advancements,
+                    "advancement_iterations": voyager.advancement_iters,
+                    "tech_tree_unlocked": [a for a in TECH_TREE if a in advancements],
                 },
                 f,
                 indent=2,

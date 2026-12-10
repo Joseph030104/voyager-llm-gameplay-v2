@@ -17,6 +17,8 @@ VOYAGER_LLM_API_KEY      API key; local servers ignore it (default: "local")
 VOYAGER_EMBED_BASE_URL   Base URL for embeddings (default: same as VOYAGER_LLM_BASE_URL)
 VOYAGER_EMBED_MODEL      Embedding model name (default: nomic-embed-text)
 VOYAGER_LLM_LOG          If set, a JSONL file that every request/response is appended to
+VOYAGER_LLM_EXTRA_BODY   Optional JSON object merged into every chat request, for sampling options
+                         the agents do not set, e.g. {"top_p": 0.95, "presence_penalty": 0}
 """
 
 from __future__ import annotations
@@ -113,6 +115,11 @@ class ChatModel:
         self.temperature = temperature
         self.request_timeout = request_timeout
         self.max_tokens = max_tokens
+        env_extra = os.environ.get("VOYAGER_LLM_EXTRA_BODY")
+        if extra_body is None and env_extra:
+            extra_body = json.loads(env_extra)
+            if not isinstance(extra_body, dict):
+                raise ValueError("VOYAGER_LLM_EXTRA_BODY must be a JSON object")
         self.extra_body = extra_body
         self.agent = agent
         self._client = _client(timeout=request_timeout)

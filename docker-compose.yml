@@ -95,5 +95,11 @@ services:
       VOYAGER_RUN_DIR: /app/runs/${RUN_NAME:-default}
       VOYAGER_LLM_TIMEOUT: ${VOYAGER_LLM_TIMEOUT:-1200}
       VOYAGER_LESSONS: ${VOYAGER_LESSONS:-0}
+      VOYAGER_TEMPERATURE: ${VOYAGER_TEMPERATURE:-0}
+      VOYAGER_LLM_EXTRA_BODY: ${VOYAGER_LLM_EXTRA_BODY:-}
+      VOYAGER_GOAL: ${VOYAGER_GOAL:-0}
+      # The server's world, read only: advancements are scored from the game's own record.
+      VOYAGER_MC_WORLD_DIR: /mc/${MC_LEVEL:-world}
     volumes:
       - ./runs:/app/runs
+      - ./data/minecraft:/mc:ro
