@@ -10,6 +10,8 @@ relevant ones are shown to the action agent in later tasks.
 Weak models can write wrong lessons, and a wrong lesson would be repeated in
 every later prompt. So:
 - a lesson is kept only if its quoted evidence appears in the task's feedback;
+- its explanation ("since ...") is cut off, and it is checked against the game's
+  recipes and Mineflayer's API (voyager/agents/lesson_check.py);
 - near-duplicates of an existing lesson are skipped;
 - every lesson counts how often it was shown and how often that task then
   succeeded; one shown RETIRE_AFTER times without a success is no longer shown;
@@ -26,6 +28,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 import voyager.utils as U
+from voyager.agents.lesson_check import LessonChecker
 from voyager.llm import ChatModel, HumanMessage, SystemMessage, VectorStore
 from voyager.prompts import load_prompt
 
@@ -66,7 +69,11 @@ class LessonMemory:
         resume: bool = False,
         retrieval_top_k: int = 3,
         embedding_function=None,
+        checker: Optional[LessonChecker] = None,
     ):
+        self.checker = checker or LessonChecker()
+        if self.checker.missing:
+            print(f"\033[41mLesson Memory: fact checks partly off, not found: {self.checker.missing}\033[0m")
         self.llm = ChatModel(
             agent="lesson",
             model_name=model_name,
@@ -238,12 +245,15 @@ class LessonMemory:
         added, rejected = [], []
         haystack = _norm(feedback)
         for c in candidates:
-            lesson, evidence = c["lesson"], c["evidence"]
+            evidence = c["evidence"]
+            lesson = self.checker.strip_explanation(c["lesson"])
             reason = None
             if len(_norm(lesson)) < self.MIN_LESSON_CHARS:
                 reason = "too short"
             elif len(lesson) > self.MAX_LESSON_CHARS:
                 reason = "too long"
+            elif self.checker.check(c["lesson"]):  # as written: a false reason rejects it too
+                reason = self.checker.check(c["lesson"])
             elif len(_norm(evidence)) < self.MIN_EVIDENCE_CHARS or _norm(evidence) not in haystack:
                 reason = "evidence not found in feedback"
             elif self.vectordb._collection.count():
@@ -258,6 +268,7 @@ class LessonMemory:
             self.vectordb.add_texts(texts=[lesson], ids=[lid], metadatas=[{"id": lid}])
             self.lessons[lid] = {
                 "text": lesson,
+                "written": c["lesson"],  # as the model wrote it, before its explanation was cut
                 "evidence": evidence,
                 "task": task,
                 "created_iteration": iteration,

@@ -5,9 +5,12 @@ The bot writes Mineflayer javascript programs to complete tasks. I will give you
 Write at most 2 NEW lessons that would help the bot avoid the same mistake in OTHER tasks later. Each lesson must:
 1) Be caused by a concrete error, chat message or critique shown in the attempts. Copy that text exactly as Evidence.
 2) Be a general rule in the form "When <situation>, <what to do>", not a story about this task.
-3) Use exact Minecraft names with underscores (for example crafting_table, oak_planks, wooden_pickaxe) and the helper functions the bot uses (mineBlock, craftItem, placeItem, smeltItem, killMob, exploreUntil).
-4) Not repeat an existing lesson.
-5) Be one sentence of at most 40 words.
+3) Say only what to do. Do not explain why: no "since ..." or "because ..." (an explanation is cut off).
+4) Do not state item counts or recipe amounts unless they are copied from the attempts above. Never guess how many items a recipe needs or makes; a wrong number gets the lesson rejected.
+5) Do not claim that a function does not exist unless an error above says exactly that.
+6) Use exact Minecraft names with underscores (for example crafting_table, oak_planks, wooden_pickaxe) and the helper functions the bot uses (mineBlock, craftItem, placeItem, smeltItem, killMob, exploreUntil).
+7) Not repeat an existing lesson.
+8) Be one sentence of at most 40 words.
 
 If the task succeeded after retries, prefer a lesson about what fixed the problem. If nothing general can be learned, reply only NONE.
 

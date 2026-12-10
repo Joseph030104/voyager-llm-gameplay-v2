@@ -91,6 +91,52 @@ def test_parser():
     assert parse(None, "Lesson 1:   \nEvidence 1: No crafting table nearby") == []
 
 
+def test_checker():
+    """The two wrong lessons of the qwen3.5 run, and correct ones that must pass, against the real data."""
+    from voyager.agents.lesson_check import LessonChecker
+
+    c = LessonChecker()
+    assert not c.missing, f"game data not found: {c.missing}"
+    assert {"stick", "oak_planks", "iron_ingot"} <= c.items and {"dig", "equip", "activateItem"} <= c.bot_members
+    strip = LessonChecker.strip_explanation
+    l001 = ('When mining blocks, use mineBlock(bot, "oak_log") instead of bot.dig() '
+            "since bot.dig doesn't exist in Mineflayer.")
+    assert strip(l001) == 'When mining blocks, use mineBlock(bot, "oak_log") instead of bot.dig().', strip(l001)
+    assert c.check(strip(l001)) is None
+    assert c.check(l001).startswith("claims an existing Mineflayer API is missing"), c.check(l001)
+    assert strip("When crafting, place a crafting_table first.") == "When crafting, place a crafting_table first."
+    l006 = ("When crafting a wooden pickaxe, craft 2 sticks first using 6 oak_planks "
+            "before attempting to craft the pickaxe itself.")
+    assert c.check(l006) == "recipe: 2 stick take 2 oak_planks, not 6", c.check(l006)
+    assert c.check("When you need sticks, use 6 oak_planks to craft 2 sticks.") is not None
+    for ok in ["When crafting 1 iron_pickaxe, have 3 iron_ingot and 2 sticks.",
+               "When crafting 4 sticks, use 2 oak planks.",
+               "When making 4 oak_planks, mine 1 oak_log first.",
+               "When filling a bucket with lava, equip the bucket, call bot.lookAt on the lava, then bot.activateItem().",
+               "When pathing to a block, use bot.pathfinder.goto with GoalNear."]:
+        assert c.check(ok) is None, (ok, c.check(ok))
+    assert c.check("When digging, call bot.digBlockFast(block).").startswith("unknown Mineflayer API")
+    # cases from the independent review: correct lessons that must not be rejected ...
+    for ok in ["Craft 1 wooden_pickaxe using 3 oak_planks and 2 sticks.",
+               "When a recipe needs sticks, craft 1 wooden_pickaxe with 3 oak_planks and 2 sticks.",
+               "Skip bot.dig if the block does not exist.",
+               "Use bot.pathfinder.goto if a crafting_table is not available.",
+               "In 1.19 oak_planks come from any log; craft 4 oak_planks from 1 oak_log.",
+               "If you have 0 sticks, craft 4 sticks using 2 oak_planks.",
+               "Mine 2 oak_logs to get 8 oak_planks, then craft 4 sticks using 2 oak_planks.",
+               "Craft 1 oak fence gate using 2 oak planks and 4 sticks."]:
+        assert c.check(ok) is None, (ok, c.check(ok))
+    # ... and false ones that must be
+    assert c.check("Never use bot.dig because it does not exist.").startswith("claims an existing")
+    assert c.check("Bot.dig is undefined, so use mineBlock.").startswith("claims an existing")
+    assert c.check("Use 3 oak_planks to craft 4 sticks.").startswith("recipe: 4 stick take 2")
+    # an explanation that is the whole sentence is not cut
+    assert strip(" Because lava is dangerous, avoid digging down.") == " Because lava is dangerous, avoid digging down."
+    # without the data the checks are skipped, never fatal
+    empty = LessonChecker(node_modules="/nonexistent")
+    assert empty.missing and empty.check(l006) is None
+
+
 def run(lessons_on: bool, work: Path, base: str):
     import voyager.voyager as vv
     import run_voyager
@@ -107,6 +153,7 @@ def run(lessons_on: bool, work: Path, base: str):
 
 def main() -> int:
     test_parser()
+    test_checker()
     server = ThreadingHTTPServer(("127.0.0.1", 0), S.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}/v1"
