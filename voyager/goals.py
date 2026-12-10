@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import uuid
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -54,14 +55,25 @@ def advancements_path(world_dir: str, player: str = "bot") -> str:
     return os.path.join(world_dir, "advancements", f"{offline_uuid(player)}.json")
 
 
-def read_advancements(world_dir: str, player: str = "bot") -> Dict[str, str]:
-    """Completed non-recipe advancements -> time of their last criterion (ISO 8601). {} if none yet."""
+def read_advancements(world_dir: str, player: str = "bot", attempts: int = 4) -> Optional[Dict[str, str]]:
+    """Completed non-recipe advancements -> time of their last criterion (ISO 8601).
+
+    {} if the file does not exist yet. None if it could not be parsed after a few
+    attempts (the server may be rewriting it), so callers can keep what they knew.
+    """
     path = advancements_path(world_dir, player)
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+    data = None
+    for i in range(attempts):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            break
+        except FileNotFoundError:
+            return {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            time.sleep(0.5)
+    if not isinstance(data, dict):
+        return None
     done = {}
     for key, value in data.items():
         if not isinstance(value, dict) or not value.get("done") or ":recipes/" in key:

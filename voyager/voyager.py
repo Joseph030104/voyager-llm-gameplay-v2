@@ -169,6 +169,7 @@ class Voyager:
             if resume and os.path.exists(self.advancement_iters_path)
             else {}
         )
+        self._advancements_seen = {}
         self.critic_agent = CriticAgent(
             model_name=critic_agent_model_name,
             temperature=critic_agent_temperature,
@@ -473,11 +474,28 @@ class Voyager:
         if not self.mc_world_dir:
             return {}
         if save:
+            path = goals.advancements_path(self.mc_world_dir)
+            before = os.path.getmtime(path) if os.path.exists(path) else None
             try:
                 self.env.step("bot.chat('/save-all');")
             except Exception as e:  # scoring must never stop a run
                 print(f"\033[41mCould not save the world before reading advancements: {e}\033[0m")
-        done = goals.read_advancements(self.mc_world_dir)
+            # the command runs on the server asynchronously: wait (up to 5 s) for the file to change
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                now = os.path.getmtime(path) if os.path.exists(path) else None
+                if now is not None and now != before:
+                    time.sleep(0.2)  # let the write finish
+                    break
+                time.sleep(0.2)
+        read = goals.read_advancements(self.mc_world_dir)
+        if read is None:
+            print("\033[41mAdvancement file unreadable; keeping the last known advancements\033[0m")
+        # Advancements are never revoked in a run, so merge: a stale or partial read cannot lose any.
+        done = {k: "" for k in self.advancement_iters}
+        done.update(self._advancements_seen)
+        done.update(read or {})
+        self._advancements_seen = done
         new = [k for k in done if k not in self.advancement_iters]
         for k in new:
             self.advancement_iters[k] = self.recorder.iteration

@@ -72,6 +72,8 @@ def unit_tests():
         assert goals.next_goal(done)[0] == "minecraft:story/mine_stone"
         text = goals.render_goal(done)
         assert 'Goal: unlock the advancement "Stone Age"' in text and "unlocked so far: Minecraft" in text, text
+        p.write_text('{"minecraft:story/root": {"crit')  # server caught mid-write
+        assert goals.read_advancements(str(d), attempts=2) is None
         all_done = {g[0]: "" for g in goals.GOALS}
         assert goals.next_goal(all_done) is None and "all goal advancements are unlocked" in goals.render_goal(all_done)
     finally:
