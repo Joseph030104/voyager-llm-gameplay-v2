@@ -42,6 +42,47 @@ Also worth knowing: Ollama's default context window is shorter than Voyager's
 action prompt (about 6k tokens plus the skills), and the prompt is truncated
 without any warning. `docker-compose.yml` sets `OLLAMA_CONTEXT_LENGTH=16384`.
 
+## Goal runs: fixed goals, scored by the game (in progress)
+
+Upstream Voyager explores open-endedly and the critic model decides whether a
+task succeeded. With 8–9B local models that made runs hard to compare: the
+bot often did nothing and still reported success. The follow-up work fixes
+the goal and measures progress from the game itself, so that different models
+can be compared under the same conditions:
+
+- **Goal mode**: the curriculum works toward Minecraft advancements in order
+  (wood → stone → stone tools → iron → iron tools → diamonds).
+- **Scoring from the game**: advancements are read from the server's own
+  files after every attempt; each is credited to the iteration that unlocked
+  it. The iteration budget is a hard cap.
+- **Simulate a real player**: no hidden hints (cave positions, ore depths);
+  the remaining super-human abilities of the setup are listed as limitations.
+- **Optional switches** (all off by default, so upstream behaviour is kept):
+  lesson memory from failed tasks, a critic that sees what changed during the
+  task, a game-measured check that overrules a false success, and general
+  rules for the action, curriculum and critic prompts.
+
+Design, controlled variables and known limitations:
+[docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+
+**First results** (Qwen 3.5 9B, one world seed, one run per condition, so a
+case study rather than a measured difference). Iteration at which each
+advancement was unlocked:
+
+| Advancement | Goal mode only | + lesson memory, critic sees changes |
+|---|---|---|
+| Minecraft (wood) | 10 | 5 |
+| Stone Age | 18 | 13 |
+| Getting an Upgrade | 28 | 14 |
+| Acquire Hardware (smelt iron) | 44 | 29 |
+| Isn't It Iron Pick | 47 | 30 |
+| Diamonds! | 70 | not within 50 |
+
+The first run went on past 50 iterations; within 50 neither run found
+diamonds. These two runs predate the per-attempt scoring, so each number can
+be up to 3 iterations late. Runs with the general rules, other models and
+other seeds are under way.
+
 ## Quick start
 
 Requirements: Docker with GPU support (on Windows: Docker Desktop + WSL2, see
@@ -69,15 +110,20 @@ To watch the bot, join `localhost:25565` from a Minecraft **1.19** client
 uv venv -p 3.11 .venv && uv pip install -p .venv -r requirements.txt -e .
 (cd voyager/env/mineflayer/mineflayer-collectblock && npm ci && npx tsc) && (cd voyager/env/mineflayer && npm ci)
 .venv/bin/python tests/smoke_test.py
+.venv/bin/python tests/lesson_test.py
+.venv/bin/python tests/goal_test.py
+.venv/bin/python tests/fixes_test.py
 ```
 
 The smoke test runs the full learn loop (curriculum → QA → action → critic →
 skill library → resume) against a fake OpenAI-compatible server and a fake
-Minecraft environment. No GPU and no game are needed.
+Minecraft environment. No GPU and no game are needed. The other tests cover
+lesson memory, goal mode and scoring, and the optional switches the same way.
 
 ## Roadmap
 
-1. ✅ Reproducible environment (this commit set)
-2. Structured output + 2026 open models (8B Q8 and 14B Q4 tiers), with Llama-3.1-8B as the control
-3. Multi-seed benchmark on the tech-tree milestones (wood → stone → iron → diamond) and iterations-to-milestone
-4. Updated bilingual report comparing 2025 and 2026 results
+1. ✅ Reproducible environment
+2. ✅ Goal mode, scoring from the game's advancements, lesson memory
+3. 🔄 General rules for small models; first runs on one seed (Qwen 3.5 9B, Llama 3.1 8B)
+4. Benchmark: three models on three new seeds, each from empty memory, scored by the iteration of each advancement within a fixed budget (first to diamonds)
+5. Repeated runs per condition, and an updated bilingual report comparing 2025 and 2026 results
