@@ -22,7 +22,12 @@ class CurriculumAgent:
         mode="auto",
         warm_up=None,
         core_inventory_items: str | None = None,
+        goal_mode: bool = False,
     ):
+        # Goal mode (voyager/goals.py): a different system prompt, plus goal_text,
+        # which Voyager.learn refreshes from the game's advancement record before each task.
+        self.goal_mode = goal_mode
+        self.goal_text = ""
         self.llm = ChatModel(
             agent="curriculum",
             model_name=model_name,
@@ -130,7 +135,9 @@ class CurriculumAgent:
         return len(self.completed_tasks)
 
     def render_system_message(self):
-        system_message = SystemMessage(content=load_prompt("curriculum"))
+        system_message = SystemMessage(
+            content=load_prompt("curriculum_goal" if self.goal_mode else "curriculum")
+        )
         assert isinstance(system_message, SystemMessage)
         return system_message
 
@@ -231,6 +238,9 @@ class CurriculumAgent:
                     should_include = True
                 if should_include:
                     content += observation[key]
+
+        if self.goal_mode:
+            content += self.goal_text  # always shown, not subject to warm-up
 
         print(f"\033[35m****Curriculum Agent human message****\n{content}\033[0m")
         return HumanMessage(content=content)

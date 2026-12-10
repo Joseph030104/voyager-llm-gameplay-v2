@@ -5,6 +5,7 @@ import time
 from typing import Dict
 
 import voyager.utils as U
+from . import goals
 from .env import VoyagerEnv
 
 from .agents import ActionAgent
@@ -53,6 +54,8 @@ class Voyager:
         lesson_memory: bool = False,
         lesson_model_name: str = None,
         lesson_retrieval_top_k: int = 3,
+        goal_mode: bool = False,
+        mc_world_dir: str = None,
     ):
         """
         The main class for Voyager.
@@ -109,7 +112,15 @@ class Voyager:
         relevant ones to the action agent in later tasks (see voyager/agents/lessons.py); off by default
         :param lesson_model_name: model that writes lessons (default: the action agent's model)
         :param lesson_retrieval_top_k: how many lessons to show per task
+        :param goal_mode: the curriculum works toward the next advancement in voyager/goals.py GOALS,
+        read from the game's advancement record before each task; off by default
+        :param mc_world_dir: the server's world directory as seen by this process (read only);
+        needed for goal mode and for the final advancement score
         """
+        if goal_mode and not mc_world_dir:
+            raise ValueError("goal_mode needs mc_world_dir to read the bot's advancements")
+        self.mc_world_dir = mc_world_dir
+        self.ckpt_dir = ckpt_dir
         # init env
         self.env = VoyagerEnv(
             mc_port=mc_port,
@@ -149,6 +160,14 @@ class Voyager:
             mode=curriculum_agent_mode,
             warm_up=curriculum_agent_warm_up,
             core_inventory_items=curriculum_agent_core_inventory_items,
+            goal_mode=goal_mode,
+        )
+        # advancement id -> iteration when it was first seen (goal mode reads it before each task)
+        self.advancement_iters_path = f"{ckpt_dir}/goal/advancement_iterations.json"
+        self.advancement_iters = (
+            U.load_json(self.advancement_iters_path)
+            if resume and os.path.exists(self.advancement_iters_path)
+            else {}
         )
         self.critic_agent = CriticAgent(
             model_name=critic_agent_model_name,
@@ -378,6 +397,12 @@ class Voyager:
             if self.recorder.iteration > self.max_iterations:
                 print("Iteration limit reached")
                 break
+            if self.curriculum_agent.goal_mode:
+                done = self.read_advancements(save=True)
+                if goals.next_goal(done) is None:
+                    print("\033[35mAll goal advancements unlocked\033[0m")
+                    break
+                self.curriculum_agent.goal_text = goals.render_goal(done)
             task, context = self.curriculum_agent.propose_next_task(
                 events=self.last_events,
                 chest_observation=self.action_agent.render_chest_observation(),
@@ -438,6 +463,29 @@ class Voyager:
             "failed_tasks": self.curriculum_agent.failed_tasks,
             "skills": self.skill_manager.skills,
         }
+
+    def read_advancements(self, save=True):
+        """The bot's completed advancements from the game's own record ({} without mc_world_dir).
+
+        With save=True the bot first runs /save-all (it is an operator), because the server
+        writes advancement files only when it saves. New ones get the current iteration.
+        """
+        if not self.mc_world_dir:
+            return {}
+        if save:
+            try:
+                self.env.step("bot.chat('/save-all');")
+            except Exception as e:  # scoring must never stop a run
+                print(f"\033[41mCould not save the world before reading advancements: {e}\033[0m")
+        done = goals.read_advancements(self.mc_world_dir)
+        new = [k for k in done if k not in self.advancement_iters]
+        for k in new:
+            self.advancement_iters[k] = self.recorder.iteration
+        if new:
+            print(f"\033[35mAdvancements unlocked: {new}\033[0m")
+            U.f_mkdir(os.path.dirname(self.advancement_iters_path))
+            U.dump_json(self.advancement_iters, self.advancement_iters_path)
+        return done
 
     def _update_lessons(self, task, success):
         """Score the lessons shown for this task, then reflect if it failed or needed retries."""
