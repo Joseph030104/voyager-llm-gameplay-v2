@@ -94,5 +94,6 @@ services:
       VOYAGER_MAX_ITERATIONS: ${VOYAGER_MAX_ITERATIONS:-160}
       VOYAGER_RUN_DIR: /app/runs/${RUN_NAME:-default}
       VOYAGER_LLM_TIMEOUT: ${VOYAGER_LLM_TIMEOUT:-1200}
+      VOYAGER_LESSONS: ${VOYAGER_LESSONS:-0}
     volumes:
       - ./runs:/app/runs

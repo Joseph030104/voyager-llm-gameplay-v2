@@ -45,6 +45,9 @@ def parse_args(argv=None):
     p.add_argument("--llm-timeout", type=int, default=int(env("VOYAGER_LLM_TIMEOUT", 1200)),
                    help="seconds per LLM request; the capstone needed 1200 for CPU inference")
     p.add_argument("--env-timeout", type=int, default=int(env("VOYAGER_ENV_TIMEOUT", 600)))
+    p.add_argument("--lessons", action="store_true", default=env("VOYAGER_LESSONS", "0") == "1",
+                   help="[VOYAGER_LESSONS=1] lesson memory: learn lessons from errors across tasks (off by default)")
+    p.add_argument("--lesson-model", default=env("VOYAGER_LESSON_MODEL"), help="model that writes lessons")
     p.add_argument("--fresh", action="store_true", help="ignore an existing checkpoint in --run-dir")
     args = p.parse_args(argv)
     if not args.model:
@@ -67,6 +70,8 @@ def main(argv=None):
         "skill": args.skill_model or args.model,
         "qa": args.qa_model or args.model,
     }
+    if args.lessons:
+        models["lesson"] = args.lesson_model or models["action"]
     meta = {
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "resume": resume,
@@ -75,6 +80,7 @@ def main(argv=None):
         "llm_base_url": env("VOYAGER_LLM_BASE_URL", "http://localhost:11434/v1"),
         "temperature": args.temperature,
         "max_iterations": args.max_iterations,
+        "lessons": args.lessons,
         "mc": f"{args.mc_host}:{args.mc_port}",
         "python": sys.version.split()[0],
         "platform": platform.platform(),
@@ -105,6 +111,8 @@ def main(argv=None):
         ckpt_dir=str(ckpt_dir),
         skill_library_dir=args.skill_library_dir,
         resume=resume,
+        lesson_memory=args.lessons,
+        lesson_model_name=models.get("lesson"),
     )
     try:
         result = voyager.learn()

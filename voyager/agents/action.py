@@ -101,7 +101,7 @@ class ActionAgent:
         return system_message
 
     def render_human_message(
-        self, *, events, code="", task="", context="", critique=""
+        self, *, events, code="", task="", context="", critique="", lessons=""
     ):
         chat_messages = []
         error_messages = []
@@ -184,6 +184,9 @@ class ActionAgent:
             or task.startswith("Deposit useless items into the chest at")
         ):
             observation += self.render_chest_observation()
+
+        # Lesson memory (off by default): rendered text already ends with "\n\n".
+        observation += lessons
 
         observation += f"Task: {task}\n\n"
 

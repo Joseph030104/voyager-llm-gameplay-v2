@@ -11,6 +11,7 @@ from .agents import ActionAgent
 from .agents import CriticAgent
 from .agents import CurriculumAgent
 from .agents import SkillManager
+from .agents import LessonMemory
 
 
 # TODO: remove event memory
@@ -49,6 +50,9 @@ class Voyager:
         ckpt_dir: str = "ckpt",
         skill_library_dir: str = None,
         resume: bool = False,
+        lesson_memory: bool = False,
+        lesson_model_name: str = None,
+        lesson_retrieval_top_k: int = 3,
     ):
         """
         The main class for Voyager.
@@ -101,6 +105,10 @@ class Voyager:
         :param ckpt_dir: checkpoint dir
         :param skill_library_dir: skill library dir
         :param resume: whether to resume from checkpoint
+        :param lesson_memory: after a failed or retried task, write lessons from its errors and show
+        relevant ones to the action agent in later tasks (see voyager/agents/lessons.py); off by default
+        :param lesson_model_name: model that writes lessons (default: the action agent's model)
+        :param lesson_retrieval_top_k: how many lessons to show per task
         """
         # init env
         self.env = VoyagerEnv(
@@ -156,6 +164,18 @@ class Voyager:
             ckpt_dir=skill_library_dir if skill_library_dir else ckpt_dir,
             resume=True if resume or skill_library_dir else False,
         )
+        self.lesson_memory = (
+            LessonMemory(
+                model_name=lesson_model_name or action_agent_model_name,
+                temperature=action_agent_temperature,
+                request_timout=openai_api_request_timeout,
+                ckpt_dir=ckpt_dir,
+                resume=resume,
+                retrieval_top_k=lesson_retrieval_top_k,
+            )
+            if lesson_memory
+            else None
+        )
         self.recorder = U.EventRecorder(ckpt_dir=ckpt_dir, resume=resume)
         self.resume = resume
 
@@ -166,6 +186,22 @@ class Voyager:
         self.messages = None
         self.conversations = []
         self.last_events = None
+        # per-task feedback for lesson memory, and the lessons shown for this task
+        self.attempts = []
+        self.task_lessons = []
+        self.lessons_text = ""
+
+    @staticmethod
+    def _attempt_record(events, code, critique=""):
+        errors, chat, inventory = [], [], None
+        for event_type, event in events:
+            if event_type == "onError":
+                errors.append(event["onError"])
+            elif event_type == "onChat":
+                chat.append(event["onChat"])
+            elif event_type == "observe":
+                inventory = event["inventory"]
+        return {"code": code, "errors": errors, "chat": chat, "critique": critique, "inventory": inventory}
 
     def reset(self, task, context="", reset_env=True):
         self.action_agent_rollout_num_iter = 0
@@ -190,9 +226,23 @@ class Voyager:
         print(
             f"\033[33mRender Action Agent system message with {len(skills)} skills\033[0m"
         )
+        self.attempts = []
+        self.task_lessons = []
+        self.lessons_text = ""
+        if self.lesson_memory:
+            self.task_lessons = self.lesson_memory.retrieve(
+                query=f"{self.task}\n{self.context}"
+            )
+            self.lessons_text = self.lesson_memory.render(self.task_lessons)
+            print(f"\033[36mLesson Memory showing {self.task_lessons}\033[0m")
         system_message = self.action_agent.render_system_message(skills=skills)
         human_message = self.action_agent.render_human_message(
-            events=events, code="", task=self.task, context=context, critique=""
+            events=events,
+            code="",
+            task=self.task,
+            context=context,
+            critique="",
+            lessons=self.lessons_text,
         )
         self.messages = [system_message, human_message]
         print(
@@ -259,11 +309,18 @@ class Voyager:
                 task=self.task,
                 context=self.context,
                 critique=critique,
+                lessons=self.lessons_text,
+            )
+            self.attempts.append(
+                self._attempt_record(events, parsed_result["program_code"], critique)
             )
             self.last_events = copy.deepcopy(events)
             self.messages = [system_message, human_message]
         else:
             assert isinstance(parsed_result, str)
+            self.attempts.append(
+                {"code": "", "errors": [parsed_result], "chat": [], "critique": "", "inventory": None}
+            )
             self.recorder.record([], self.task)
             print(f"\033[34m{parsed_result} Trying again!\033[0m")
         assert len(self.messages) == 2
@@ -329,6 +386,7 @@ class Voyager:
             print(
                 f"\033[35mStarting task {task} for at most {self.action_agent_task_max_retries} times\033[0m"
             )
+            self.attempts, self.task_lessons, self.lessons_text = [], [], ""
             try:
                 messages, reward, done, info = self.rollout(
                     task=task,
@@ -341,6 +399,12 @@ class Voyager:
                     "task": task,
                     "success": False,
                 }
+                # Upstream drops this silently; keep it so lesson memory can learn from
+                # timeouts (e.g. the bot stuck for env_request_timeout seconds) and crashes.
+                self.attempts.append(
+                    {"code": "", "errors": [], "chat": [], "critique": "", "inventory": None,
+                     "terminated": f"{type(e).__name__}: {e}"}
+                )
                 # reset bot status here
                 self.last_events = self.env.reset(
                     options={
@@ -358,6 +422,9 @@ class Voyager:
             if info["success"]:
                 self.skill_manager.add_new_skill(info)
 
+            if self.lesson_memory:
+                self._update_lessons(task, info["success"])
+
             self.curriculum_agent.update_exploration_progress(info)
             print(
                 f"\033[35mCompleted tasks: {', '.join(self.curriculum_agent.completed_tasks)}\033[0m"
@@ -371,6 +438,16 @@ class Voyager:
             "failed_tasks": self.curriculum_agent.failed_tasks,
             "skills": self.skill_manager.skills,
         }
+
+    def _update_lessons(self, task, success):
+        """Score the lessons shown for this task, then reflect if it failed or needed retries."""
+        iteration = self.recorder.iteration
+        try:
+            self.lesson_memory.record_outcome(self.task_lessons, success, task, iteration)
+            if not success or len(self.attempts) > 1:
+                self.lesson_memory.reflect(task, self.attempts, success, iteration)
+        except Exception as e:  # lesson memory must never stop a run
+            print(f"\033[41mLesson Memory error (ignored): {type(e).__name__}: {e}\033[0m")
 
     def decompose_task(self, task):
         if not self.last_events:
