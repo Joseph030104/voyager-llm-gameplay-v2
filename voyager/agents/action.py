@@ -21,11 +21,11 @@ class ActionAgent:
         resume=False,
         chat_log=True,
         execution_error=True,
-        task_delta_rule=False,
+        action_rules=False,
     ):
-        # task_delta_rule: one more code rule saying that only what the task itself adds counts,
-        # for runs whose critic judges the changes since the task started (off by default)
-        self.task_delta_rule = task_delta_rule
+        # action_rules: code rules 12-14 (only what the task itself does counts; check, then act;
+        # report only what happened), for runs whose critic judges the changes (off by default)
+        self.action_rules = action_rules
         self.ckpt_dir = ckpt_dir
         self.chat_log = chat_log
         self.execution_error = execution_error
@@ -78,20 +78,28 @@ class ActionAgent:
             return f"Chests: None\n\n"
 
     _LAST_RULE = "    11) Name your function in a meaningful way (can infer the task from the name).\n"
-    _DELTA_RULE = (
-        "    12) The task is judged by what changes while it runs: items that were already in the "
-        "inventory before the task do not count. Never end the function just because the inventory "
-        "already has enough; mine, craft, smelt or move as the task says. For example, "
-        "\"Mine 5 stone\" needs 5 more stone or cobblestone than before, and \"Dig down to y=20\" "
-        "needs the bot to actually be at y=20.\n"
+    _ACTION_RULES = (
+        "    12) The task is judged by what happens while your function runs. Use the tools and "
+        "ingredients you already have, but only new copies of the task's target count: a task to "
+        "mine, collect, chop, craft, smelt or cook a number of items needs at least that many more "
+        "than when the function started, so never return early because the inventory already holds "
+        "enough. A task to kill a number of mobs needs that many killed now. A task to reach a state "
+        "(equip an item, go to a place, dig down to a height) needs that state to be true when the "
+        "function ends.\n"
+        "    13) Before acting, save the starting count of the target item (or the starting position). "
+        "Act, then compute what was gained (current minus start); if it is still short, act again, at "
+        "most 3 times, then stop and report what is missing. Reading the inventory or position never "
+        "replaces doing the task.\n"
+        "    14) Report in `bot.chat` only what actually happened: the gained count (current minus "
+        "start) and the position read from the game, never a planned or assumed result.\n"
     )
 
     def render_system_message(self, skills=[]):
         system_template = load_prompt("action_template")
-        if self.task_delta_rule:
+        if self.action_rules:
             assert self._LAST_RULE in system_template
             system_template = system_template.replace(
-                self._LAST_RULE, self._LAST_RULE + self._DELTA_RULE
+                self._LAST_RULE, self._LAST_RULE + self._ACTION_RULES
             )
         # FIXME: Hardcoded control_primitives
         base_skills = [

@@ -116,21 +116,44 @@ def action_rule_tests():
 
     a = ActionAgent.__new__(ActionAgent)
     a.llm = _LLM()
-    a.task_delta_rule = False
+    a.action_rules = False
     off = a.render_system_message().content
     assert "12) The task is judged" not in off
-    a.task_delta_rule = True
+    a.action_rules = True
     on = a.render_system_message().content
-    assert "11) Name your function" in on and "12) The task is judged by what changes" in on
-    assert on.index("11) Name") < on.index("12) The task") < on.index("RESPONSE FORMAT")
+    assert "11) Name your function" in on and "12) The task is judged by what happens" in on
+    assert on.index("11) Name") < on.index("12) The task") < on.index("13) Before acting, save") \
+        < on.index("14) Report in") < on.index("RESPONSE FORMAT")
+
+
+def critic_rule_tests():
+    from voyager.agents.critic import CriticAgent
+
+    c = CriticAgent.__new__(CriticAgent)
+    c.delta_rules = False
+    off = c.render_system_message().content
+    assert "Changes since the task started:" not in off
+    c.delta_rules = True
+    on = c.render_system_message().content
+    assert on.index("Context: The context of the task.") < on.index("Changes since the task started:") \
+        < on.index("You should only respond in JSON") < on.index("Here are some examples")
+    assert "never count, however many there are" in on
+    assert "you only need to check inventory" not in on and "You have 2 oak logs" not in on
+    assert "You gained 5 raw_iron during the task." in on and "Items gained is none, so nothing was mined" in on
+    assert on.count("Changes since the task started (measured by the game") == 4, on
+    assert on.count("INPUT:") == off.count("INPUT:") + 1
+    # the edited examples still parse the way the critic must answer
+    import json, re
+    for block in re.findall(r"RESPONSE:?\n(\{.*?\n\})", on, re.DOTALL):
+        json.loads(block)
 
 
 def curriculum_tests():
     from voyager.agents.curriculum import CurriculumAgent
 
-    def agent(goal_mode, qa_goal, failed_retry):
+    def agent(goal_mode, qa_goal, curriculum_rules):
         c = CurriculumAgent.__new__(CurriculumAgent)
-        c.goal_mode, c.qa_goal, c.failed_retry = goal_mode, qa_goal and goal_mode, failed_retry and goal_mode
+        c.goal_mode, c.qa_goal, c.curriculum_rules = goal_mode, qa_goal and goal_mode, curriculum_rules and goal_mode
         c.goal_text = 'Goal: unlock the advancement "Diamonds!": mine diamond_ore.\n'
         c.completed_tasks, c.failed_tasks = ["Mine 1 wood log"], ["Dig down from y=98 to y=15"]
         c.warm_up = {"optional_inventory_items": 0}
@@ -152,9 +175,17 @@ def curriculum_tests():
     on = agent(True, True, True)
     obs = on.render_observation(events=events, chest_observation="")["failed_tasks"]
     assert "too hard" not in obs and "instead of avoiding it): Dig down from y=98 to y=15" in obs, obs
-    assert "Failed tasks that are too hard" not in on.render_system_message().content
+    plan = on.render_system_message().content
+    assert "Failed tasks that are too hard" not in plan
+    assert plan.index("8) Tasks that require") < plan.index("9) Propose only a task") \
+        < plan.index("10) Once I have the tools") < plan.index("11) A task whose result") \
+        < plan.index("RESPONSE FORMAT")
+    assert "9) Propose only" not in up.render_system_message().content
     sys_qa = on.render_system_message_qa_step1_ask_questions().content
     assert "discover as many things" not in sys_qa and "your questions should help me reach it" in sys_qa
+    assert sys_qa.index("4) Do not ask questions") < sys_qa.index("5) Every question should help") \
+        < sys_qa.index("RESPONSE FORMAT")
+    assert "5) Every question should help" not in up.render_system_message_qa_step1_ask_questions().content
     human = on.render_human_message_qa_step1_ask_questions(events=events, chest_observation="").content
     assert human.endswith(on.goal_text), human[-200:]
 
@@ -182,6 +213,7 @@ def qa_no_think_tests():
 if __name__ == "__main__":
     task_check_tests()
     action_rule_tests()
+    critic_rule_tests()
     curriculum_tests()
     qa_no_think_tests()
     print("FIXES TEST PASSED")

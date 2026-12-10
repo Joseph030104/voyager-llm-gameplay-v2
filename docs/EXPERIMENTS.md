@@ -16,11 +16,16 @@ so a run can turn on exactly one thing and be compared with a run that did not.
 | `VOYAGER_LESSONS` | 0 / 1 | lesson memory (`voyager/agents/lessons.py`) |
 | `VOYAGER_CRITIC_DELTA` | 0 / 1 | critic also sees height and item changes since the task started |
 | `VOYAGER_GOAL_SKIP_ITERS` | 0 / N | set a goal aside after N iterations without unlocking it (goal mode) |
-| `VOYAGER_CRITIC_CHECK` | 0 / 1 | a game-measured check overrules the critic's success when the task added nothing (`voyager/agents/task_check.py`) |
-| `VOYAGER_TASK_DELTA_RULE` | 0 / 1 | action agent rule: items already in the inventory do not count, do not end early |
-| `VOYAGER_QA_GOAL` | 0 / 1 | the curriculum's question step also sees the goal (goal mode) |
+| `VOYAGER_CRITIC_CHECK` | 0 / 1 | a game-measured check overrules the critic's success when the task added nothing (`voyager/agents/task_check.py`); with `CRITIC_DELTA` also critic rules to judge by the changes |
+| `VOYAGER_ACTION_RULES` | 0 / 1 | action rules 12-14: only what the task does counts, check then act, report only what happened |
+| `VOYAGER_QA_GOAL` | 0 / 1 | the curriculum's question step sees the goal and asks what it needs (goal mode) |
 | `VOYAGER_QA_NO_THINK` | 0 / 1 | `reasoning_effort=none` for the curriculum questions and answers (time only) |
-| `VOYAGER_FAILED_RETRY` | 0 / 1 | failed tasks shown as "try another way" instead of "too hard" (goal mode) |
+| `VOYAGER_CURRICULUM_RULES` | 0 / 1 | planning rules 9-11, failed tasks shown as "try another way" instead of "too hard" (goal mode) |
+
+The rule texts are in the agents (`_ACTION_RULES`, `_PLAN_RULES`, `_QA_RULES`,
+`_DELTA_RULES`) and are added to upstream's prompts only when the switch is on.
+`ACTION_RULES`, `CURRICULUM_RULES` and the critic rules all say a task is judged by
+what changes while it runs, so they belong with `CRITIC_DELTA=1` and `CRITIC_CHECK=1`.
 
 **Controlled (the same in every run unless the comparison is about it):**
 

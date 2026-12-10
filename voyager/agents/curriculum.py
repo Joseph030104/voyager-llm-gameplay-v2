@@ -25,16 +25,16 @@ class CurriculumAgent:
         goal_mode: bool = False,
         qa_goal: bool = False,
         qa_no_think: bool = False,
-        failed_retry: bool = False,
+        curriculum_rules: bool = False,
     ):
         # Goal mode (voyager/goals.py): a different system prompt, plus goal_text,
         # which Voyager.learn refreshes from the game's advancement record before each task.
-        # In goal mode, qa_goal also shows the goal to the step that writes the questions,
-        # and failed_retry stops calling failed tasks "too hard" (both off by default).
+        # In goal mode, qa_goal points the question step at the goal, and curriculum_rules adds
+        # planning rules and stops calling failed tasks "too hard" (both off by default).
         self.goal_mode = goal_mode
         self.goal_text = ""
         self.qa_goal = qa_goal and goal_mode
-        self.failed_retry = failed_retry and goal_mode
+        self.curriculum_rules = curriculum_rules and goal_mode
         self.llm = ChatModel(
             agent="curriculum",
             model_name=model_name,
@@ -157,12 +157,39 @@ class CurriculumAgent:
         "My ultimate goal is to unlock Minecraft advancements one after another. The goal I am "
         "working on now is given at the end, and your questions should help me reach it."
     )
+    _QA_LAST_RULE = (
+        "4) Do not ask questions about building tasks (such as building a shelter) since they "
+        "are too hard for me to do.\n"
+    )
+    _QA_RULES = (
+        "5) Every question should help me reach the Goal with information my status does not give "
+        "yet: which blocks, items, tools (and which tool tier), mobs or actions the Goal requires; "
+        "where they are found (at what height, in which biome or structure); how to obtain or craft "
+        "them; and, if a task failed, which prerequisite it may be missing.\n"
+    )
+    _PLAN_LAST_RULE = "Do not propose task starting with these keywords.\n"
+    _PLAN_RULES = (
+        "9) Propose only a task that changes something the Goal needs: an item or tool it requires "
+        "that I do not have enough of, an item to equip, or a place it requires me to reach. Check "
+        "my inventory, equipment and position first: never propose something I already have, and "
+        "when I have part of a needed amount, propose only the rest (for example, with 2 of 3 "
+        "needed iron ingots, \"Smelt 1 raw_iron\").\n"
+        "10) Once I have the tools the Goal needs to harvest something, if that block or mob is not "
+        "in my nearby blocks or entities, propose moving to where it is found and say where: up to "
+        "the surface, \"Dig down to y=[height]\" when I am far above the height where it is found, "
+        "or \"Explore to find [block]\" when I am already at that height or in that biome.\n"
+        "11) A task whose result I already have would do nothing, because every task is judged by "
+        "what it gains or changes. If a failed task is still needed for the Goal, do not drop the "
+        "need: propose its missing prerequisite (a tool, material or place), a smaller part of it, "
+        "or a different way to do it.\n"
+    )
 
     def render_system_message(self):
         content = load_prompt("curriculum_goal" if self.goal_mode else "curriculum")
-        if self.failed_retry:
-            assert self._FAILED_TOO_HARD in content
+        if self.curriculum_rules:
+            assert self._FAILED_TOO_HARD in content and self._PLAN_LAST_RULE in content
             content = content.replace(self._FAILED_TOO_HARD, self._FAILED_RETRY)
+            content = content.replace(self._PLAN_LAST_RULE, self._PLAN_LAST_RULE + self._PLAN_RULES)
         system_message = SystemMessage(content=content)
         assert isinstance(system_message, SystemMessage)
         return system_message
@@ -233,7 +260,7 @@ class CurriculumAgent:
             "inventory": f"Inventory ({inventory_used}/36): {inventory if inventory else 'Empty'}\n\n",
             "chests": chest_observation,
             "completed_tasks": f"Completed tasks so far: {completed_tasks}\n\n",
-            "failed_tasks": (self._FAILED_RETRY if self.failed_retry else self._FAILED_TOO_HARD)
+            "failed_tasks": (self._FAILED_RETRY if self.curriculum_rules else self._FAILED_TOO_HARD)
             + f"{failed_tasks}\n\n",
         }
         return observation
@@ -471,8 +498,9 @@ class CurriculumAgent:
     def render_system_message_qa_step1_ask_questions(self):
         content = load_prompt("curriculum_qa_step1_ask_questions")
         if self.qa_goal:
-            assert self._QA_OPEN_GOAL in content
+            assert self._QA_OPEN_GOAL in content and self._QA_LAST_RULE in content
             content = content.replace(self._QA_OPEN_GOAL, self._QA_GOAL)
+            content = content.replace(self._QA_LAST_RULE, self._QA_LAST_RULE + self._QA_RULES)
         return SystemMessage(content=content)
 
     def render_human_message_qa_step1_ask_questions(self, *, events, chest_observation):

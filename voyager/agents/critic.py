@@ -10,7 +10,11 @@ class CriticAgent:
         temperature=0,
         request_timout=120,
         mode="auto",
+        delta_rules=False,
     ):
+        # delta_rules: tell the critic how to judge with the changes section (render_changes);
+        # upstream's rules and examples judge from the final inventory only
+        self.delta_rules = delta_rules
         self.llm = ChatModel(
             agent="critic",
             model_name=model_name,
@@ -20,8 +24,71 @@ class CriticAgent:
         assert mode in ["auto", "manual"]
         self.mode = mode
 
+    _FORMAT_LINE = "You should only respond in JSON format as described below:\n"
+    _DELTA_RULES = (
+        "Changes since the task started: what the game measured while the task ran (height and "
+        "horizontal distance moved, items gained, items used). Whenever this section is present, "
+        "even if it says \"none\", it replaces the rules above that judge from the final inventory:\n"
+        "- A task to mine, collect, chop, craft, smelt or cook items succeeds only if \"Items gained\" "
+        "shows at least the requested number (at least 1 if no number is given) of matching items. "
+        "A generic name matches every kind (wood logs: any *_log; planks: any *_planks), and mining a "
+        "block matches what it drops (stone gives cobblestone, an ore gives its raw metal, coal, "
+        "diamond, redstone or lapis lazuli). Items that were in the inventory before the task never "
+        "count, however many there are.\n"
+        "- A task to kill mobs succeeds if drops of that mob are in \"Items gained\" (one mob can drop "
+        "several items or none, so do not require an exact count).\n"
+        "- A task to go to or dig down to a height succeeds only if the final y is at that height (for "
+        "digging down, at or below it); a task to dig down a number of blocks needs a height change "
+        "of that many. A task to explore for or find something succeeds only if it is now in Nearby "
+        "blocks.\n"
+        "- A task to equip an item is judged by Equipment, and a task to eat by Hunger.\n\n"
+    )
+    # upstream's input notes and examples judge from the final inventory; with the rules above
+    # they are rewritten to show the changes section, plus one failure the runs hit
+    _CHANGES_EXAMPLE = (
+        "Changes since the task started (measured by the game, not taken from the chat log):\n"
+        "Position: y 70.0 -> 70.0 (same height), {moved} blocks horizontally\n"
+        "Items gained: {gained}\n"
+        "Items used or lost: none\n\n"
+    )
+    _EXAMPLE_EDITS = (
+        ("For mining and smelting tasks, you only need to check inventory.",
+         "For mining and smelting tasks, check \"Items gained\" in the changes since the task started."),
+        ("Inventory (2/36): {'oak_log':2, 'spruce_log':2}\n\n",
+         "Inventory (2/36): {'oak_log':2, 'spruce_log':2}\n\n"
+         + _CHANGES_EXAMPLE.format(moved=6, gained="oak_log +2, spruce_log +2")),
+        ("You need to mine 3 wood logs. You have 2 oak logs and 2 spruce logs, which add up to 4 wood logs.",
+         "You need to mine 3 wood logs. During the task you gained 2 oak logs and 2 spruce logs, 4 wood logs in all."),
+        ("Inventory (2/36): {'raw_iron': 5, 'stone_pickaxe': 1}\n\n",
+         "Inventory (2/36): {'raw_iron': 5, 'stone_pickaxe': 1}\n\n"
+         + _CHANGES_EXAMPLE.format(moved=9, gained="raw_iron +5")),
+        ("Mining iron_ore in Minecraft will get raw_iron. You have 5 raw_iron in your inventory.",
+         "Mining iron_ore in Minecraft will get raw_iron. You gained 5 raw_iron during the task."),
+        ("INPUT:\nBiome: plains\n",
+         "INPUT:\nInventory (4/36): {'cobblestone': 90, 'stick': 4, 'crafting_table': 1, 'stone_pickaxe': 1}\n\n"
+         + _CHANGES_EXAMPLE.format(moved=0, gained="none")
+         + "Task: Mine 10 cobblestone\n\nRESPONSE:\n{\n"
+         "    \"reasoning\": \"You have 90 cobblestone, but they were in the inventory before the task: "
+         "Items gained is none, so nothing was mined.\",\n"
+         "    \"success\": false,\n"
+         "    \"critique\": \"Mine 10 more stone blocks; the cobblestone you already had does not count.\"\n"
+         "}\n\nINPUT:\nBiome: plains\n"),
+        ("Inventory (11/36): {... ,'rotten_flesh': 1}\n\n",
+         "Inventory (11/36): {... ,'rotten_flesh': 1}\n\n"
+         + _CHANGES_EXAMPLE.format(moved=5, gained="rotten_flesh +1")),
+        ("You have rotten flesh in your inventory, which means you successfully killed one zombie.",
+         "You gained rotten flesh during the task, which means you successfully killed one zombie."),
+    )
+
     def render_system_message(self):
-        system_message = SystemMessage(content=load_prompt("critic"))
+        content = load_prompt("critic")
+        if self.delta_rules:
+            assert self._FORMAT_LINE in content
+            for old, new in self._EXAMPLE_EDITS:
+                assert content.count(old) == 1, old
+                content = content.replace(old, new)
+            content = content.replace(self._FORMAT_LINE, self._DELTA_RULES + self._FORMAT_LINE)
+        system_message = SystemMessage(content=content)
         return system_message
 
     @staticmethod

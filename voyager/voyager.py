@@ -60,10 +60,10 @@ class Voyager:
         mc_world_dir: str = None,
         critic_delta: bool = False,
         critic_check: bool = False,
-        task_delta_rule: bool = False,
+        action_rules: bool = False,
         qa_goal: bool = False,
         qa_no_think: bool = False,
-        failed_retry: bool = False,
+        curriculum_rules: bool = False,
     ):
         """
         The main class for Voyager.
@@ -129,12 +129,14 @@ class Voyager:
         :param critic_delta: also show the critic what changed since the task started (height and
         item counts, see CriticAgent.render_changes); off by default
         :param critic_check: overrule the critic's success when the game shows the task added
-        nothing (see voyager/agents/task_check.py); off by default
-        :param task_delta_rule: tell the action agent that only what the task adds counts; off by default
-        :param qa_goal: goal mode only: show the goal to the curriculum step that asks questions
+        nothing (see voyager/agents/task_check.py); with critic_delta, also give the critic rules
+        to judge by the changes (CriticAgent._DELTA_RULES); off by default
+        :param action_rules: action agent code rules 12-14 (ActionAgent._ACTION_RULES); off by default
+        :param qa_goal: goal mode only: the curriculum's question step sees the goal and asks
+        about what it needs (CurriculumAgent._QA_RULES)
         :param qa_no_think: ask the server not to think for the curriculum questions and answers
-        :param failed_retry: goal mode only: failed tasks are shown as "try another way",
-        not as "too hard"
+        :param curriculum_rules: goal mode only: planning rules 9-11 (CurriculumAgent._PLAN_RULES),
+        and failed tasks shown as "try another way", not as "too hard"
         """
         if goal_mode and not mc_world_dir:
             raise ValueError("goal_mode needs mc_world_dir to read the bot's advancements")
@@ -142,8 +144,8 @@ class Voyager:
             raise ValueError("goal_skip_iters only applies in goal mode")
         if goal_skip_iters < 0:
             raise ValueError("goal_skip_iters must be 0 (off) or positive")
-        if (qa_goal or failed_retry) and not goal_mode:
-            raise ValueError("qa_goal and failed_retry only apply in goal mode")
+        if (qa_goal or curriculum_rules) and not goal_mode:
+            raise ValueError("qa_goal and curriculum_rules only apply in goal mode")
         self.critic_delta = critic_delta
         self.task_check = TaskCheck() if critic_check else None
         if self.task_check is not None and not self.task_check.ready:
@@ -179,7 +181,7 @@ class Voyager:
             resume=resume,
             chat_log=action_agent_show_chat_log,
             execution_error=action_agent_show_execution_error,
-            task_delta_rule=task_delta_rule,
+            action_rules=action_rules,
         )
         self.action_agent_task_max_retries = action_agent_task_max_retries
         self.curriculum_agent = CurriculumAgent(
@@ -196,7 +198,7 @@ class Voyager:
             goal_mode=goal_mode,
             qa_goal=qa_goal,
             qa_no_think=qa_no_think,
-            failed_retry=failed_retry,
+            curriculum_rules=curriculum_rules,
         )
         # advancement id -> iteration when it was first seen (goal mode reads it before each task)
         self.advancement_iters_path = f"{ckpt_dir}/goal/advancement_iterations.json"
@@ -218,6 +220,7 @@ class Voyager:
             temperature=critic_agent_temperature,
             request_timout=openai_api_request_timeout,
             mode=critic_agent_mode,
+            delta_rules=critic_check and critic_delta,
         )
         self.skill_manager = SkillManager(
             model_name=skill_manager_model_name,

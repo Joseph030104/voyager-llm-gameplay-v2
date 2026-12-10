@@ -58,19 +58,21 @@ def parse_args(argv=None):
                         "started (off by default)")
     p.add_argument("--critic-check", action="store_true", default=env("VOYAGER_CRITIC_CHECK", "0") == "1",
                    help="[VOYAGER_CRITIC_CHECK=1] overrule the critic's success when the game shows the task "
-                        "added nothing (voyager/agents/task_check.py)")
-    p.add_argument("--task-delta-rule", action="store_true",
-                   default=env("VOYAGER_TASK_DELTA_RULE", "0") == "1",
-                   help="[VOYAGER_TASK_DELTA_RULE=1] tell the action agent that items already in the inventory "
-                        "do not count for the task")
+                        "added nothing (voyager/agents/task_check.py); with --critic-delta also critic rules "
+                        "to judge by the changes")
+    p.add_argument("--action-rules", action="store_true",
+                   default=env("VOYAGER_ACTION_RULES", "0") == "1",
+                   help="[VOYAGER_ACTION_RULES=1] action agent rules 12-14: only what the task does counts, "
+                        "check then act, report only what happened")
     p.add_argument("--qa-goal", action="store_true", default=env("VOYAGER_QA_GOAL", "0") == "1",
-                   help="[VOYAGER_QA_GOAL=1] goal mode: show the goal to the curriculum's question step")
+                   help="[VOYAGER_QA_GOAL=1] goal mode: the curriculum's question step sees the goal and asks "
+                        "what it needs")
     p.add_argument("--qa-no-think", action="store_true", default=env("VOYAGER_QA_NO_THINK", "0") == "1",
                    help="[VOYAGER_QA_NO_THINK=1] send reasoning_effort=none for the curriculum questions "
                         "and answers")
-    p.add_argument("--failed-retry", action="store_true", default=env("VOYAGER_FAILED_RETRY", "0") == "1",
-                   help="[VOYAGER_FAILED_RETRY=1] goal mode: show failed tasks as 'try another way', "
-                        "not 'too hard'")
+    p.add_argument("--curriculum-rules", action="store_true", default=env("VOYAGER_CURRICULUM_RULES", "0") == "1",
+                   help="[VOYAGER_CURRICULUM_RULES=1] goal mode: planning rules 9-11, and failed tasks "
+                        "shown as 'try another way', not 'too hard'")
     p.add_argument("--mc-world-dir", default=env("VOYAGER_MC_WORLD_DIR"),
                    help="[VOYAGER_MC_WORLD_DIR] server world directory, read only; enables advancement scoring")
     p.add_argument("--fresh", action="store_true", help="ignore an existing checkpoint in --run-dir")
@@ -111,10 +113,10 @@ def main(argv=None):
         "goal_skip_iters": args.goal_skip_iters,
         "critic_delta": args.critic_delta,
         "critic_check": args.critic_check,
-        "task_delta_rule": args.task_delta_rule,
+        "action_rules": args.action_rules,
         "qa_goal": args.qa_goal,
         "qa_no_think": args.qa_no_think,
-        "failed_retry": args.failed_retry,
+        "curriculum_rules": args.curriculum_rules,
         "mc_world_dir": args.mc_world_dir,
         "mc": f"{args.mc_host}:{args.mc_port}",
         # what the run cannot record by itself: passed in by docker-compose from the host
@@ -156,10 +158,10 @@ def main(argv=None):
         mc_world_dir=args.mc_world_dir,
         critic_delta=args.critic_delta,
         critic_check=args.critic_check,
-        task_delta_rule=args.task_delta_rule,
+        action_rules=args.action_rules,
         qa_goal=args.qa_goal,
         qa_no_think=args.qa_no_think,
-        failed_retry=args.failed_retry,
+        curriculum_rules=args.curriculum_rules,
     )
     try:
         result = voyager.learn()
