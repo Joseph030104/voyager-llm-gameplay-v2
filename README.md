@@ -45,13 +45,14 @@ without any warning. `docker-compose.yml` sets `OLLAMA_CONTEXT_LENGTH=16384`.
 ## Goal runs: fixed goals, scored by the game (in progress)
 
 Upstream Voyager explores open-endedly and the critic model decides whether a
-task succeeded. With 8–9B local models that made runs hard to compare: the
-bot often did nothing and still reported success. The follow-up work fixes
+task succeeded. With small local models that made runs hard to compare: in one
+rebuilt run the critic accepted 46 tasks, of which only 1 had really been done
+in the game. The follow-up work fixes
 the goal and measures progress from the game itself, so that different models
 can be compared under the same conditions:
 
 - **Goal mode**: the curriculum works toward Minecraft advancements in order
-  (wood → stone → stone tools → iron → iron tools → diamonds).
+  (crafting table → stone → stone pickaxe → smelted iron → iron pickaxe → diamonds).
 - **Scoring from the game**: advancements are read from the server's own
   files after every attempt; each is credited to the iteration that unlocked
   it. The iteration budget is a hard cap.
@@ -65,23 +66,27 @@ can be compared under the same conditions:
 Design, controlled variables and known limitations:
 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
 
-**First results** (Qwen 3.5 9B, one world seed, one run per condition, so a
-case study rather than a measured difference). Iteration at which each
-advancement was unlocked:
+**First results** (Qwen 3.5 9B, temperature 0.6, one world seed, one run per
+condition, so a case study rather than a measured difference). Iteration at
+which each goal advancement was unlocked:
 
-| Advancement | Goal mode only | + lesson memory, critic sees changes |
-|---|---|---|
-| Minecraft (wood) | 10 | 5 |
-| Stone Age | 18 | 13 |
-| Getting an Upgrade | 28 | 14 |
-| Acquire Hardware (smelt iron) | 44 | 29 |
-| Isn't It Iron Pick | 47 | 30 |
-| Diamonds! | 70 | not within 50 |
+| Advancement | Goal mode only | + lesson memory | + lesson memory, critic sees changes |
+|---|---|---|---|
+| Minecraft (crafting table) | 10 | 10 | 5 |
+| Stone Age | 18 | 13 | 13 |
+| Getting an Upgrade (stone pickaxe) | 28 | 15 | 14 |
+| Acquire Hardware (smelt iron) | 44 | 26 | 29 |
+| Isn't It Iron Pick | 47 | 36 | 30 |
+| Diamonds! | 70 | stopped at 43 | not found |
+| Iteration budget | 160 | 80, stopped by hand at 43 | 50 |
 
-The first run went on past 50 iterations; within 50 neither run found
-diamonds. These two runs predate the per-attempt scoring, so each number can
-be up to 3 iterations late. Runs with the general rules, other models and
-other seeds are under way.
+All three runs predate the hard cap and the per-attempt scoring: an
+advancement could be credited up to 3 iterations late, and the last run's
+final task went on to iteration 54 (it still found no diamonds). The first run
+used earlier code, before the switches existed; none of the three used the
+game-measured check or the general prompt rules. Advancements outside the
+goal chain (e.g. armor) are left out. Runs with the general rules, other
+models and other seeds are under way.
 
 ## Quick start
 

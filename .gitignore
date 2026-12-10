@@ -132,3 +132,5 @@ plot_iter.py
 ckpt/
 runs/
 data/
+.env.*
+!.env.example
