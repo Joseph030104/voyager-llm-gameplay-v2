@@ -12,6 +12,18 @@ experiments run on.
 > Upstream Voyager is MIT-licensed © MineDojo. The first commit in this repo is an
 > unmodified copy of upstream `55e45a8`, so every change below is visible as a diff.
 
+> **How this was built.** I set the research direction and made the design and
+> experiment decisions: fixed goals instead of open exploration, scoring from
+> the game's own records rather than the model's self-assessment, no hidden hints
+> so that the bot plays like a real player, and the run conditions and
+> comparisons. Much of the code was written with an AI coding assistant (Claude
+> Code), credited as co-author in the commits. I reviewed the changes, ran the
+> experiments and read the logs to find the failure modes that the fixes address.
+>
+> 研究方向、系統與實驗設計（固定目標、以遊戲紀錄評分、不給隱藏提示以模擬真實玩家、
+> 實驗條件與比較方式）由我決定；大部分程式以 AI 程式助理（Claude Code）協助撰寫，
+> 並在提交紀錄中標為共同作者。我負責審閱修改、執行實驗，並從紀錄中找出失敗模式。
+
 ## What changed vs. upstream Voyager and the 2025 capstone
 
 | Area | Upstream / 2025 capstone | This rebuild |
