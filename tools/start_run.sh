@@ -32,8 +32,12 @@ if docker inspect voyager-run >/dev/null 2>&1; then
   prev=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' voyager-run \
     | sed -n 's#^VOYAGER_RUN_DIR=/app/runs/##p')
   if [ -n "$prev" ] && [ -d "runs/$prev" ]; then
-    docker logs voyager-run > "runs/$prev/console.log" 2>&1
-    docker cp voyager-run:/app/logs "runs/$prev/container-logs" >/dev/null 2>&1 || true
+    # runs/ is written by the container as root, so write through a container too
+    image=$(docker inspect -f '{{.Config.Image}}' voyager-run)
+    docker logs voyager-run 2>&1 | docker run --rm -i -v "$PWD/runs:/runs" -e P="$prev" \
+      --entrypoint sh "$image" -c 'cat > "/runs/$P/console.log"'
+    docker cp voyager-run:/app/logs - | docker run --rm -i -v "$PWD/runs:/runs" -e P="$prev" \
+      --entrypoint sh "$image" -c 'tar -x -C "/runs/$P"'   # -> runs/$prev/logs
     echo "archived voyager-run logs to runs/$prev"
   fi
   docker rm voyager-run >/dev/null
