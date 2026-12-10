@@ -76,6 +76,19 @@ def test_parser():
     got = parse(None, LESSON_REPLY)
     assert [g["lesson"] for g in got] == [GOOD, "When mining at night, carry a torch."], got
     assert got[0]["evidence"] == "No crafting table nearby", got
+    # A reply that merely starts with "None..." still yields its lessons.
+    got = parse(None, f"None of the existing lessons apply.\nLesson 1: {GOOD}\nEvidence 1: No crafting table nearby")
+    assert [g["lesson"] for g in got] == [GOOD], got
+    # A lesson without evidence must not swallow the next lesson.
+    got = parse(None, f"Lesson 1: dangling\nLesson 2: {GOOD}\nEvidence 2: No crafting table nearby")
+    assert got == [{"lesson": GOOD, "evidence": "No crafting table nearby"}], got
+    # Evidence on the next line inside a code fence; **bold** labels.
+    got = parse(None, f"**Lesson 1:** {GOOD}\n**Evidence 1:**\n```\nNo crafting table nearby\n```")
+    assert got == [{"lesson": GOOD, "evidence": "No crafting table nearby"}], got
+    # Unclosed <think> (cut off while reasoning) yields nothing.
+    assert parse(None, f"<think>Lesson 1: {GOOD}\nEvidence 1: No crafting table nearby") == []
+    # An empty lesson is dropped by the parser.
+    assert parse(None, "Lesson 1:   \nEvidence 1: No crafting table nearby") == []
 
 
 def run(lessons_on: bool, work: Path, base: str):

@@ -29,15 +29,22 @@ import voyager.utils as U
 from voyager.llm import ChatModel, HumanMessage, SystemMessage, VectorStore
 from voyager.prompts import load_prompt
 
-_LESSON_RE = re.compile(
-    r"Lesson\s*\d*\s*:\s*(?P<lesson>.+?)\s*\n\s*Evidence\s*\d*\s*:\s*(?P<evidence>.+?)\s*(?=\n\s*Lesson\s*\d*\s*:|\Z)",
-    re.IGNORECASE | re.DOTALL,
-)
-_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+# Line-based so a lesson can never swallow the next "Lesson N:" header. Tolerates **bold** labels.
+_LESSON_LINE = re.compile(r"^[*_\s]*Lesson\s*\d*[*_\s]*:[*_\s]*(.*)$", re.IGNORECASE)
+_EVIDENCE_LINE = re.compile(r"^[*_\s]*Evidence\s*\d*[*_\s]*:[*_\s]*(.*)$", re.IGNORECASE)
+# Also strips an unclosed <think> block (reply cut off while reasoning).
+_THINK_RE = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
 
 
 def _norm(text: str) -> str:
     return " ".join(text.lower().split())
+
+
+def _clean_evidence(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```"):
+        return ""
+    return text.strip("`\"' ")
 
 
 class LessonMemory:
@@ -46,6 +53,7 @@ class LessonMemory:
     # chromadb returns squared L2; for unit vectors that is 2 - 2cos, so 0.15 ~ cos 0.925
     DUPLICATE_DISTANCE = 0.15
     MIN_EVIDENCE_CHARS = 8
+    MIN_LESSON_CHARS = 15
     MAX_LESSON_CHARS = 300
     MAX_CODE_CHARS = 1500
 
@@ -192,14 +200,28 @@ class LessonMemory:
         return "\n".join(out)
 
     def parse(self, content: str) -> List[Dict[str, str]]:
-        content = _THINK_RE.sub("", content or "").strip()
-        if not content or content.upper().startswith("NONE"):
-            return []
-        out = []
-        for m in _LESSON_RE.finditer(content):
-            lesson = " ".join(m.group("lesson").split())
-            evidence = m.group("evidence").strip().splitlines()[0].strip().strip("`\"' ")
-            out.append({"lesson": lesson, "evidence": evidence})
+        """Pairs each "Lesson N:" line with the next "Evidence N:" line. "NONE" yields no pairs."""
+        lines = [l.strip() for l in _THINK_RE.sub("", content or "").splitlines()]
+        out, lesson, i = [], None, 0
+        while i < len(lines):
+            m = _LESSON_LINE.match(lines[i])
+            if m:
+                lesson = " ".join(m.group(1).split()) or None  # a lesson without evidence is dropped
+                i += 1
+                continue
+            m = _EVIDENCE_LINE.match(lines[i])
+            if m and lesson:
+                evidence = _clean_evidence(m.group(1))
+                j = i + 1
+                # evidence may sit on the following line(s), e.g. inside a ``` fence
+                while not evidence and j < len(lines) and not _LESSON_LINE.match(lines[j]):
+                    evidence = _clean_evidence(lines[j])
+                    j += 1
+                out.append({"lesson": lesson, "evidence": evidence})
+                lesson = None
+                i = j
+                continue
+            i += 1
         return out[:2]
 
     def reflect(self, task: str, attempts: List[Dict[str, Any]], success: bool, iteration: int = -1) -> List[str]:
@@ -218,9 +240,11 @@ class LessonMemory:
         for c in candidates:
             lesson, evidence = c["lesson"], c["evidence"]
             reason = None
-            if len(lesson) > self.MAX_LESSON_CHARS:
+            if len(_norm(lesson)) < self.MIN_LESSON_CHARS:
+                reason = "too short"
+            elif len(lesson) > self.MAX_LESSON_CHARS:
                 reason = "too long"
-            elif len(evidence) < self.MIN_EVIDENCE_CHARS or _norm(evidence) not in haystack:
+            elif len(_norm(evidence)) < self.MIN_EVIDENCE_CHARS or _norm(evidence) not in haystack:
                 reason = "evidence not found in feedback"
             elif self.vectordb._collection.count():
                 (doc, dist), = self.vectordb.similarity_search_with_score(lesson, k=1)
@@ -230,6 +254,8 @@ class LessonMemory:
                 rejected.append({**c, "reason": reason})
                 continue
             lid = self._next_id()
+            # index first: if this raises, self.lessons is unchanged and stays in sync with it
+            self.vectordb.add_texts(texts=[lesson], ids=[lid], metadatas=[{"id": lid}])
             self.lessons[lid] = {
                 "text": lesson,
                 "evidence": evidence,
@@ -239,10 +265,11 @@ class LessonMemory:
                 "succeeded": 0,
                 "retired": False,
             }
-            self.vectordb.add_texts(texts=[lesson], ids=[lid], metadatas=[{"id": lid}])
+            self._save()
             added.append(lid)
         self._evict_if_full()
         self._save()
+        added = [i for i in added if i in self.lessons]  # eviction may drop a new one
         self._log_event({"type": "reflect", "iteration": iteration, "task": task, "success": success,
                          "added": {i: self.lessons[i]["text"] for i in added if i in self.lessons},
                          "rejected": rejected})
