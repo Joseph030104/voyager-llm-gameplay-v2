@@ -144,6 +144,9 @@ def run(work: Path, name: str, extra: list[str]):
     run_dir = work / name
     os.environ["VOYAGER_LLM_LOG"] = str(run_dir / "llm_calls.jsonl")
     run_voyager.main(["--model", "fake-chat", "--run-dir", str(run_dir), "--max-iterations", "3"] + extra)
+    # the budget is a hard cap: a task still running at the limit stops there
+    iterations = json.loads((run_dir / "result.json").read_text())["iterations"]
+    assert iterations <= 3, (name, iterations)
     return run_dir
 
 
@@ -187,7 +190,7 @@ def main() -> int:
         assert list(res["advancements"]) == ["minecraft:story/root"], res
         assert res["tech_tree_unlocked"] == ["minecraft:story/root"], res
         iters = json.loads((on / "ckpt" / "goal" / "advancement_iterations.json").read_text())
-        assert set(iters) == {"minecraft:story/root"} and iters["minecraft:story/root"] >= 1, iters
+        assert iters == {"minecraft:story/root": 1}, iters  # credited to the attempt that unlocked it
         assert res["goal_skips"] == [], res
         state = json.loads((on / "ckpt" / "goal" / "goal_state.json").read_text())
         assert state["current"] == "minecraft:story/mine_stone", state

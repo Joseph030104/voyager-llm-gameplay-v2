@@ -443,6 +443,15 @@ class Voyager:
         self.reset(task=task, context=context, reset_env=reset_env)
         while True:
             messages, reward, done, info = self.step()
+            # Upstream reads nothing until the next task and checks the limit only between tasks,
+            # so an advancement got the iteration of the task's last attempt, and the last task
+            # could run up to 3 attempts past max_iterations. Runs are compared by the iteration
+            # of each advancement within a fixed budget, so both are counted per attempt here.
+            if self.mc_world_dir:
+                self.read_advancements(save=True)
+            if not done and self.recorder.iteration >= self.max_iterations:
+                print("\033[35mIteration limit reached during the task; it stops here\033[0m")
+                done = True
             if done:
                 break
         return messages, reward, done, info
@@ -468,7 +477,7 @@ class Voyager:
         self.last_events = self.env.step("")
 
         while True:
-            if self.recorder.iteration > self.max_iterations:
+            if self.recorder.iteration >= self.max_iterations:
                 print("Iteration limit reached")
                 break
             if self.curriculum_agent.goal_mode:

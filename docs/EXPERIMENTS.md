@@ -48,7 +48,14 @@ Every run writes all of the above to `runs/<name>/run_meta.jsonl`.
 
 - Advancements unlocked, read from the game's own file (`result.json`
   `advancements`, `tech_tree_unlocked`), never from the critic.
-- The iteration at which each was first seen (`advancement_iterations`).
+- The iteration at which each was first seen (`advancement_iterations`). An
+  iteration is one code attempt. The advancements are read after every
+  attempt, and `VOYAGER_MAX_ITERATIONS` is a hard cap: a task still running at
+  the limit stops there. Upstream read them only before the next task and
+  checked the limit only between tasks, so in runs before this change
+  (`git_commit` up to 80d7985) an advancement can be credited up to 3
+  iterations late, and the last task could run up to 4 attempts past the
+  limit (goal-all-i50 reached 54). Compare those runs only within the limit.
 - Goals set aside (`goal_skips`), completed and failed tasks, skills, items per iteration.
 - LLM calls and time per agent (`llm_calls.jsonl`).
 
