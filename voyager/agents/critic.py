@@ -24,7 +24,36 @@ class CriticAgent:
         system_message = SystemMessage(content=load_prompt("critic"))
         return system_message
 
-    def render_human_message(self, *, events, task, context, chest_observation):
+    @staticmethod
+    def render_changes(baseline, position, inventory):
+        """What changed since the task started, from the game's observations (VOYAGER_CRITIC_DELTA).
+
+        The critic otherwise sees only the state after the attempt, so it cannot tell
+        whether the bot moved down or how many items this task added, and it can be
+        talked into success by what the code printed in chat.
+        """
+        start = baseline["position"]
+        dy = position["y"] - start["y"]
+        if dy <= -1:
+            vertical = f"moved down {-dy:.0f} blocks"
+        elif dy >= 1:
+            vertical = f"moved up {dy:.0f} blocks"
+        else:
+            vertical = "same height"
+        horizontal = ((position["x"] - start["x"]) ** 2 + (position["z"] - start["z"]) ** 2) ** 0.5
+        before, after = baseline["inventory"] or {}, inventory or {}
+        change = {k: after.get(k, 0) - before.get(k, 0) for k in sorted(set(before) | set(after))}
+        gained = [f"{k} +{v}" for k, v in change.items() if v > 0]
+        lost = [f"{k} {v}" for k, v in change.items() if v < 0]
+        return (
+            "Changes since the task started (measured by the game, not taken from the chat log):\n"
+            f"Position: y {start['y']:.1f} -> {position['y']:.1f} ({vertical}), "
+            f"{horizontal:.0f} blocks horizontally\n"
+            f"Items gained: {', '.join(gained) if gained else 'none'}\n"
+            f"Items used or lost: {', '.join(lost) if lost else 'none'}\n\n"
+        )
+
+    def render_human_message(self, *, events, task, context, chest_observation, baseline=None):
         assert events[-1][0] == "observe", "Last event must be observe"
         biome = events[-1][1]["status"]["biome"]
         time_of_day = events[-1][1]["status"]["timeOfDay"]
@@ -65,6 +94,9 @@ class CriticAgent:
             observation += f"Inventory ({inventory_used}/36): Empty\n\n"
 
         observation += chest_observation
+
+        if baseline is not None:
+            observation += self.render_changes(baseline, position, inventory)
 
         observation += f"Task: {task}\n\n"
 
@@ -114,13 +146,14 @@ class CriticAgent:
             )
 
     def check_task_success(
-        self, *, events, task, context, chest_observation, max_retries=5
+        self, *, events, task, context, chest_observation, max_retries=5, baseline=None
     ):
         human_message = self.render_human_message(
             events=events,
             task=task,
             context=context,
             chest_observation=chest_observation,
+            baseline=baseline,
         )
 
         messages = [

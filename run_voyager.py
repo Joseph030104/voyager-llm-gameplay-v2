@@ -50,6 +50,12 @@ def parse_args(argv=None):
     p.add_argument("--lesson-model", default=env("VOYAGER_LESSON_MODEL"), help="model that writes lessons")
     p.add_argument("--goal", action="store_true", default=env("VOYAGER_GOAL", "0") == "1",
                    help="[VOYAGER_GOAL=1] goal mode: the curriculum works through the advancements in voyager/goals.py")
+    p.add_argument("--goal-skip-iters", type=int, default=int(env("VOYAGER_GOAL_SKIP_ITERS", 0)),
+                   help="[VOYAGER_GOAL_SKIP_ITERS] goal mode: set a goal aside after this many iterations "
+                        "without unlocking it (0 = strict order, the default)")
+    p.add_argument("--critic-delta", action="store_true", default=env("VOYAGER_CRITIC_DELTA", "0") == "1",
+                   help="[VOYAGER_CRITIC_DELTA=1] show the critic the height and item changes since the task "
+                        "started (off by default)")
     p.add_argument("--mc-world-dir", default=env("VOYAGER_MC_WORLD_DIR"),
                    help="[VOYAGER_MC_WORLD_DIR] server world directory, read only; enables advancement scoring")
     p.add_argument("--fresh", action="store_true", help="ignore an existing checkpoint in --run-dir")
@@ -87,8 +93,13 @@ def main(argv=None):
         "max_iterations": args.max_iterations,
         "lessons": args.lessons,
         "goal": args.goal,
+        "goal_skip_iters": args.goal_skip_iters,
+        "critic_delta": args.critic_delta,
         "mc_world_dir": args.mc_world_dir,
         "mc": f"{args.mc_host}:{args.mc_port}",
+        # what the run cannot record by itself: passed in by docker-compose from the host
+        "mc_seed": env("VOYAGER_MC_SEED"),
+        "git_commit": env("VOYAGER_GIT_COMMIT"),
         "python": sys.version.split()[0],
         "platform": platform.platform(),
     }
@@ -121,7 +132,9 @@ def main(argv=None):
         lesson_memory=args.lessons,
         lesson_model_name=models.get("lesson"),
         goal_mode=args.goal,
+        goal_skip_iters=args.goal_skip_iters,
         mc_world_dir=args.mc_world_dir,
+        critic_delta=args.critic_delta,
     )
     try:
         result = voyager.learn()
@@ -139,6 +152,7 @@ def main(argv=None):
                     "advancements": advancements,
                     "advancement_iterations": voyager.advancement_iters,
                     "tech_tree_unlocked": [a for a in TECH_TREE if a in advancements],
+                    "goal_skips": voyager.goal_tracker.skips,
                 },
                 f,
                 indent=2,

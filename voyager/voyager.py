@@ -55,7 +55,9 @@ class Voyager:
         lesson_model_name: str = None,
         lesson_retrieval_top_k: int = 3,
         goal_mode: bool = False,
+        goal_skip_iters: int = 0,
         mc_world_dir: str = None,
+        critic_delta: bool = False,
     ):
         """
         The main class for Voyager.
@@ -114,11 +116,21 @@ class Voyager:
         :param lesson_retrieval_top_k: how many lessons to show per task
         :param goal_mode: the curriculum works toward the next advancement in voyager/goals.py GOALS,
         read from the game's advancement record before each task; off by default
+        :param goal_skip_iters: goal mode only: set a goal aside after this many iterations without
+        unlocking it (see goals.GoalTracker); 0 keeps the strict order
         :param mc_world_dir: the server's world directory as seen by this process (read only);
         needed for goal mode and for the final advancement score
+        :param critic_delta: also show the critic what changed since the task started (height and
+        item counts, see CriticAgent.render_changes); off by default
         """
         if goal_mode and not mc_world_dir:
             raise ValueError("goal_mode needs mc_world_dir to read the bot's advancements")
+        if goal_skip_iters and not goal_mode:
+            raise ValueError("goal_skip_iters only applies in goal mode")
+        if goal_skip_iters < 0:
+            raise ValueError("goal_skip_iters must be 0 (off) or positive")
+        self.critic_delta = critic_delta
+        self.task_baseline = None
         self.mc_world_dir = mc_world_dir
         self.ckpt_dir = ckpt_dir
         # init env
@@ -170,6 +182,13 @@ class Voyager:
             else {}
         )
         self._advancements_seen = {}
+        self.goal_state_path = f"{ckpt_dir}/goal/goal_state.json"
+        self.goal_tracker = goals.GoalTracker(
+            skip_iters=goal_skip_iters,
+            state=U.load_json(self.goal_state_path)
+            if resume and os.path.exists(self.goal_state_path)
+            else None,
+        )
         self.critic_agent = CriticAgent(
             model_name=critic_agent_model_name,
             temperature=critic_agent_temperature,
@@ -242,7 +261,16 @@ class Voyager:
             "bot.chat(`/time set ${getNextTime()}`);\n"
             + f"bot.chat('/difficulty {difficulty}');"
         )
-        skills = self.skill_manager.retrieve_skills(query=self.context)
+        # the state the critic compares against (only shown to it with critic_delta)
+        self.task_baseline = (
+            {
+                "position": dict(events[-1][1]["status"]["position"]),
+                "inventory": dict(events[-1][1]["inventory"] or {}),
+            }
+            if self.critic_delta
+            else None
+        )
+        skills =self.skill_manager.retrieve_skills(query=self.context)
         print(
             f"\033[33mRender Action Agent system message with {len(skills)} skills\033[0m"
         )
@@ -299,6 +327,7 @@ class Voyager:
                 context=self.context,
                 chest_observation=self.action_agent.render_chest_observation(),
                 max_retries=5,
+                baseline=self.task_baseline,
             )
 
             if self.reset_placed_if_failed and not success:
@@ -400,10 +429,16 @@ class Voyager:
                 break
             if self.curriculum_agent.goal_mode:
                 done = self.read_advancements(save=True)
-                if goals.next_goal(done) is None:
+                skipped_before = len(self.goal_tracker.skips)
+                goal = self.goal_tracker.choose(done, self.recorder.iteration)
+                U.f_mkdir(os.path.dirname(self.goal_state_path))
+                U.dump_json(self.goal_tracker.state(), self.goal_state_path)
+                for skip in self.goal_tracker.skips[skipped_before:]:
+                    print(f"\033[35mGoal set aside after {skip['after_iterations']} iterations: {skip['goal']}\033[0m")
+                if goal is None:
                     print("\033[35mAll goal advancements unlocked\033[0m")
                     break
-                self.curriculum_agent.goal_text = goals.render_goal(done)
+                self.curriculum_agent.goal_text = goals.render_goal(done, self.goal_tracker.skipped)
             task, context = self.curriculum_agent.propose_next_task(
                 events=self.last_events,
                 chest_observation=self.action_agent.render_chest_observation(),

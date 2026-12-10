@@ -27,12 +27,15 @@ import smoke_test as S  # noqa: E402
 from voyager import goals  # noqa: E402
 
 CURRICULUM_MESSAGES: list[tuple[str, str]] = []
+CRITIC_MESSAGES: list[str] = []
 _orig_chat_reply = S.chat_reply
 
 
 def chat_reply(messages):
     if "tells me the next immediate task" in messages[0]["content"]:
         CURRICULUM_MESSAGES.append((messages[0]["content"], messages[1]["content"]))
+    if "assesses my progress" in messages[0]["content"]:
+        CRITIC_MESSAGES.append(messages[1]["content"])
     return _orig_chat_reply(messages)
 
 
@@ -78,6 +81,54 @@ def unit_tests():
         assert goals.next_goal(all_done) is None and "all goal advancements are unlocked" in goals.render_goal(all_done)
     finally:
         shutil.rmtree(d, ignore_errors=True)
+    tracker_tests()
+    critic_delta_tests()
+
+
+def tracker_tests():
+    ids = [g[0] for g in goals.GOALS]
+    # skip_iters=0: strict order, the goal stays however long it takes
+    t = goals.GoalTracker(0)
+    assert t.choose({}, 0)[0] == ids[0] and t.choose({}, 500)[0] == ids[0] and not t.skips
+    # skipping: after 30 iterations on Minecraft it is set aside and Stone Age comes next
+    t = goals.GoalTracker(30)
+    assert t.choose({}, 0)[0] == ids[0]
+    assert t.choose({}, 29)[0] == ids[0]
+    assert t.choose({}, 30)[0] == ids[1] and t.skipped == [ids[0]], t.state()
+    assert t.skips == [{"goal": ids[0], "iteration": 30, "after_iterations": 30}], t.skips
+    text = goals.render_goal({}, t.skipped)
+    assert 'unlock the advancement "Stone Age"' in text and "Set aside for now" in text and "Minecraft" in text, text
+    # the budget restarts for the new goal
+    assert t.choose({}, 59)[0] == ids[1] and t.choose({}, 60)[0] == ids[2]
+    # unlocking a set-aside goal later removes it from the list
+    assert t.choose({ids[0]: ""}, 61)[0] == ids[2] and t.skipped == [ids[1]], t.state()
+    # when every remaining goal has been set aside they all come back, starting from the first
+    last = {g: "" for g in ids[:-1]}
+    t = goals.GoalTracker(10)
+    assert t.choose(last, 0)[0] == ids[-1]
+    assert t.choose(last, 10)[0] == ids[-1] and t.skipped == [] and t.since == 10, t.state()
+    assert t.choose(last, 19)[0] == ids[-1] and t.choose(last, 20)[0] == ids[-1] and len(t.skips) == 2
+    assert t.choose({g: "" for g in ids}, 21) is None
+    # the state survives a save/load (resume)
+    t2 = goals.GoalTracker(30, json.loads(json.dumps(t.state())))
+    assert t2.state() == t.state()
+    # resumed with skipping off: the strict order applies again
+    t = goals.GoalTracker(30)
+    t.choose({}, 0); t.choose({}, 30)
+    assert t.skipped == [ids[0]]
+    assert goals.GoalTracker(0, t.state()).choose({}, 31)[0] == ids[0]
+
+
+def critic_delta_tests():
+    from voyager.agents.critic import CriticAgent
+
+    base = {"position": {"x": 0.5, "y": 70.0, "z": 0.5}, "inventory": {"cobblestone": 90, "coal": 2, "stone": 3}}
+    text = CriticAgent.render_changes(base, {"x": 3.5, "y": 66.0, "z": 4.5}, {"cobblestone": 95, "stone": 3, "raw_iron": 1})
+    assert "y 70.0 -> 66.0 (moved down 4 blocks), 5 blocks horizontally" in text, text
+    assert "Items gained: cobblestone +5, raw_iron +1" in text, text
+    assert "Items used or lost: coal -2" in text, text
+    text = CriticAgent.render_changes(base, {"x": 0.5, "y": 70.4, "z": 0.5}, dict(base["inventory"]))
+    assert "(same height)" in text and "Items gained: none" in text and "used or lost: none" in text, text
 
 
 def run(work: Path, name: str, extra: list[str]):
@@ -97,14 +148,18 @@ def main() -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ.update({"VOYAGER_LLM_BASE_URL": f"http://127.0.0.1:{server.server_address[1]}/v1",
                        "VOYAGER_EMBED_MODEL": "fake-embed"})
-    for k in ("VOYAGER_GOAL", "VOYAGER_MC_WORLD_DIR", "VOYAGER_LESSONS"):
+    for k in ("VOYAGER_GOAL", "VOYAGER_MC_WORLD_DIR", "VOYAGER_LESSONS", "VOYAGER_GOAL_SKIP_ITERS",
+              "VOYAGER_CRITIC_DELTA"):
         os.environ.pop(k, None)
     work = Path(tempfile.mkdtemp(prefix="voyager-goal-"))
     try:
         # Without --goal and without a world dir: upstream behaviour, no /save-all, no goal text.
-        CURRICULUM_MESSAGES.clear(); SAVES.clear()
+        CURRICULUM_MESSAGES.clear(); SAVES.clear(); CRITIC_MESSAGES.clear()
         off = run(work, "off", [])
         assert not SAVES, SAVES
+        assert CRITIC_MESSAGES and all("Changes since the task started" not in m for m in CRITIC_MESSAGES)
+        meta = json.loads((off / "run_meta.jsonl").read_text().splitlines()[0])
+        assert meta["critic_delta"] is False and meta["goal_skip_iters"] == 0, meta
         assert CURRICULUM_MESSAGES and all("Goal:" not in h for _, h in CURRICULUM_MESSAGES)
         assert all("discover as many diverse things" in s for s, _ in CURRICULUM_MESSAGES)
         res = json.loads((off / "result.json").read_text())
@@ -127,6 +182,28 @@ def main() -> int:
         assert res["tech_tree_unlocked"] == ["minecraft:story/root"], res
         iters = json.loads((on / "ckpt" / "goal" / "advancement_iterations.json").read_text())
         assert set(iters) == {"minecraft:story/root"} and iters["minecraft:story/root"] >= 1, iters
+        assert res["goal_skips"] == [], res
+        state = json.loads((on / "ckpt" / "goal" / "goal_state.json").read_text())
+        assert state["current"] == "minecraft:story/mine_stone", state
+
+        # Critic delta and goal skipping on: the critic sees the change (the fake bot mines a log),
+        # and with a 1-iteration budget Stone Age is set aside on the next pick.
+        shutil.rmtree(WORLD / "advancements", ignore_errors=True)
+        CURRICULUM_MESSAGES.clear(); SAVES.clear(); CRITIC_MESSAGES.clear()
+        both = run(work, "both", ["--goal", "--mc-world-dir", str(WORLD), "--critic-delta",
+                                  "--goal-skip-iters", "1"])
+        meta = json.loads((both / "run_meta.jsonl").read_text().splitlines()[0])
+        assert meta["critic_delta"] is True and meta["goal_skip_iters"] == 1, meta
+        assert CRITIC_MESSAGES and all("Changes since the task started" in m for m in CRITIC_MESSAGES)
+        assert any("Items gained: oak_log +1" in m for m in CRITIC_MESSAGES), CRITIC_MESSAGES[0]
+        res = json.loads((both / "result.json").read_text())
+        assert res["goal_skips"] and res["goal_skips"][0]["goal"] == "minecraft:story/mine_stone", res
+        assert any("Set aside for now" in h for _, h in CURRICULUM_MESSAGES)
+        try:
+            run(work, "bad", ["--goal-skip-iters", "5"])
+            raise AssertionError("goal skipping without goal mode should be refused")
+        except ValueError:
+            pass
         print(f"GOAL TEST PASSED: {len(SAVES)} saves, unlocked at iteration {iters['minecraft:story/root']}")
         return 0
     finally:
